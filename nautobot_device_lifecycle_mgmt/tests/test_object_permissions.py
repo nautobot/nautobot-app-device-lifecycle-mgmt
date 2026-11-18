@@ -253,3 +253,38 @@ class ContractExtensionPermissionTest(PageExtensionPermissionTestCase):
 
     def test_device_page_excludes_restricted_contracts(self):
         self.assertPageShowsOnly(self.device, visible=["VISIBLE-CONTRACT-A"], hidden=["SECRET-CONTRACT-B"])
+
+
+class SoftwareValidationBadgePermissionTest(PageExtensionPermissionTestCase):
+    """The Valid/Invalid software badge is only shown to users permitted to view validated software."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.software = create_softwares()[0]
+        policy = ValidatedSoftwareLCM(software=cls.software, start=datetime.date(2024, 1, 1))
+        policy.validated_save()
+        policy.device_types.set([cls.device_type])
+        policy.inventory_items.set([cls.inventory_item])
+        for obj in (cls.device, cls.inventory_item):
+            obj.software_version = cls.software
+            obj.validated_save()
+
+    def setUp(self):
+        super().setUp()
+        self.add_permissions("dcim.view_softwareversion")
+
+    def test_badge_hidden_without_validated_software_permission(self):
+        for obj in (self.device, self.inventory_item):
+            with self.subTest(page=obj._meta.model_name):
+                self.assertPageShowsOnly(
+                    obj,
+                    visible=[self.software.get_absolute_url()],
+                    hidden=['">Valid</span>', '">Invalid</span>'],
+                )
+
+    def test_badge_shown_with_validated_software_permission(self):
+        self.add_permissions("nautobot_device_lifecycle_mgmt.view_validatedsoftwarelcm")
+        for obj in (self.device, self.inventory_item):
+            with self.subTest(page=obj._meta.model_name):
+                self.assertPageShowsOnly(obj, visible=['">Valid</span>'])
