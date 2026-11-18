@@ -7,6 +7,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from nautobot.apps.testing import TestCase
+from nautobot.dcim.models import DeviceType
 
 from nautobot_device_lifecycle_mgmt.choices import ReportRunTypeChoices
 from nautobot_device_lifecycle_mgmt.models import (
@@ -112,3 +113,66 @@ class ReportObjectPermissionTest(TestCase):
         ) as plot:
             self._get_report("hardwarenotice_device_report_list")
         self.assertNotIn(self.hardware_notice, plot.call_args.kwargs["hardware_notices"])
+
+
+@override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+class PageExtensionPermissionTestCase(TestCase):
+    """Base class for the panels this app adds to core Device, Device Type, and Inventory Item pages."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.inventory_item = create_inventory_items()[0]
+        cls.device = cls.inventory_item.device
+        cls.device_type = cls.device.device_type
+
+    def setUp(self):
+        super().setUp()
+        self.add_permissions("dcim.view_device", "dcim.view_devicetype", "dcim.view_inventoryitem")
+
+    def assertPageShowsOnly(self, obj, visible=(), hidden=()):  # pylint: disable=invalid-name
+        """Assert that the detail page of `obj` contains every `visible` marker and no `hidden` marker."""
+        response = self.client.get(obj.get_absolute_url())
+        self.assertHttpStatus(response, 200)
+        for marker in visible:
+            self.assertContains(response, marker)
+        for marker in hidden:
+            self.assertNotContains(response, marker)
+
+
+class HardwareNoticeExtensionPermissionTest(PageExtensionPermissionTestCase):
+    """Hardware notices on core pages are limited to notices the user is permitted to view."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.other_device_type, _ = DeviceType.objects.get_or_create(
+            manufacturer=cls.device_type.manufacturer, model="Restricted Notice Type"
+        )
+        cls.visible_notice = HardwareLCM(
+            device_type=cls.device_type, end_of_support=datetime.date(2030, 1, 1), comments="VISIBLE-NOTICE-A"
+        )
+        cls.visible_notice.validated_save()
+        HardwareLCM(
+            inventory_item=cls.inventory_item.part_id,
+            end_of_support=datetime.date(2027, 1, 1),
+            comments="SECRET-NOTICE-B",
+        ).validated_save()
+        HardwareLCM(
+            device_type=cls.other_device_type, end_of_support=datetime.date(2025, 6, 30), comments="SECRET-NOTICE-C"
+        ).validated_save()
+
+    def setUp(self):
+        super().setUp()
+        self.add_permissions(
+            "nautobot_device_lifecycle_mgmt.view_hardwarelcm", constraints={"id": str(self.visible_notice.id)}
+        )
+
+    def test_pages_exclude_restricted_hardware_notices(self):
+        for obj, visible, hidden in (
+            (self.device, ["VISIBLE-NOTICE-A"], ["SECRET-NOTICE-B"]),
+            (self.device_type, ["VISIBLE-NOTICE-A"], []),
+            (self.other_device_type, [], ["SECRET-NOTICE-C"]),
+            (self.inventory_item, [], ["SECRET-NOTICE-B"]),
+        ):
+            with self.subTest(page=obj._meta.model_name, obj=str(obj)):
+                self.assertPageShowsOnly(obj, visible=visible, hidden=hidden)
