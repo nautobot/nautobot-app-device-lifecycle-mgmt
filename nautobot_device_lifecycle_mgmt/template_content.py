@@ -42,7 +42,9 @@ class DeviceTypeValidatedSoftwareLCM(
     def __init__(self, context):
         """Init setting up the DeviceTypeValidatedSoftwareLCM object."""
         super().__init__(context)
-        self.device_type_validated_software = ValidatedSoftwareLCM.objects.get_for_object(self.context["object"])
+        self.device_type_validated_software = ValidatedSoftwareLCM.objects.get_for_object(
+            self.context["object"]
+        ).restrict(self.context["request"].user, "view")
         self.validated_software_table = ValidatedSoftwareLCMTable(
             list(self.device_type_validated_software),
             orderable=False,
@@ -123,7 +125,7 @@ class DeviceValidatedSoftwareLCM(
     def __init__(self, context):
         """Init setting up the DeviceValidatedSoftwareLCM object."""
         super().__init__(context)
-        self.device_software = DeviceSoftware(item_obj=self.context["object"])
+        self.device_software = DeviceSoftware(item_obj=self.context["object"], user=self.context["request"].user)
 
     def right_page(self):
         """Display table on right side of page."""
@@ -148,7 +150,9 @@ class InventoryItemValidatedSoftwareLCM(
     def __init__(self, context):
         """Init setting up the InventoryItemValidatedSoftwareLCM object."""
         super().__init__(context)
-        self.inventory_item_software = InventoryItemSoftware(item_obj=self.context["object"])
+        self.inventory_item_software = InventoryItemSoftware(
+            item_obj=self.context["object"], user=self.context["request"].user
+        )
 
     def right_page(self):
         """Display table on right side of page."""

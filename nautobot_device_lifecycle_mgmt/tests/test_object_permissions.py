@@ -15,10 +15,11 @@ from nautobot_device_lifecycle_mgmt.models import (
     DeviceSoftwareValidationResult,
     HardwareLCM,
     InventoryItemSoftwareValidationResult,
+    ValidatedSoftwareLCM,
 )
 from nautobot_device_lifecycle_mgmt.views import ReportOverviewHelper
 
-from .conftest import create_inventory_items
+from .conftest import create_inventory_items, create_softwares
 
 
 @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
@@ -176,3 +177,54 @@ class HardwareNoticeExtensionPermissionTest(PageExtensionPermissionTestCase):
         ):
             with self.subTest(page=obj._meta.model_name, obj=str(obj)):
                 self.assertPageShowsOnly(obj, visible=visible, hidden=hidden)
+
+
+class ValidatedSoftwareExtensionPermissionTest(PageExtensionPermissionTestCase):
+    """Validated software on core pages is limited to policies the user is permitted to view."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        visible_software, hidden_software = create_softwares()[:2]
+        cls.visible_policy, cls.hidden_policy = (
+            ValidatedSoftwareLCM(software=software, start=datetime.date(2024, 1, 1))
+            for software in (visible_software, hidden_software)
+        )
+        for policy in (cls.visible_policy, cls.hidden_policy):
+            policy.validated_save()
+            policy.device_types.set([cls.device_type])
+            policy.inventory_items.set([cls.inventory_item])
+
+        # Only the hidden policy approves the software these objects run.
+        for obj in (cls.device, cls.inventory_item):
+            obj.software_version = hidden_software
+            obj.validated_save()
+
+    def setUp(self):
+        super().setUp()
+        self.add_permissions("dcim.view_softwareversion")
+        self.add_permissions(
+            "nautobot_device_lifecycle_mgmt.view_validatedsoftwarelcm", constraints={"id": str(self.visible_policy.id)}
+        )
+
+    def test_pages_exclude_restricted_validated_software(self):
+        for obj in (self.device_type, self.device, self.inventory_item):
+            with self.subTest(page=obj._meta.model_name):
+                self.assertPageShowsOnly(
+                    obj,
+                    visible=[self.visible_policy.get_absolute_url()],
+                    hidden=[self.hidden_policy.get_absolute_url()],
+                )
+
+    def test_software_badge_ignores_restricted_validated_software(self):
+        for obj in (self.device, self.inventory_item):
+            with self.subTest(page=obj._meta.model_name):
+                self.assertPageShowsOnly(obj, visible=['">Invalid</span>'], hidden=['">Valid</span>'])
+
+    def test_get_for_object_keeps_restriction_applied_first(self):
+        for obj in (self.device_type, self.device, self.inventory_item):
+            with self.subTest(obj=obj._meta.model_name):
+                self.assertQuerySetEqual(
+                    ValidatedSoftwareLCM.objects.restrict(self.user, "view").get_for_object(obj),
+                    [self.visible_policy],
+                )
