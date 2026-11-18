@@ -178,7 +178,10 @@ class DeviceContractLCM(
         """Init setting up the ContractLCM object."""
         super().__init__(context)
         self.device_contracts = (
-            ContractLCM.objects.get_for_object(self.context["object"]).order_by("name").order_by("-end")[:5]
+            ContractLCM.objects.get_for_object(self.context["object"])
+            .restrict(self.context["request"].user, "view")
+            .order_by("name")
+            .order_by("-end")[:5]
         )
         self.device_contracts_table = ContractLCMTable(
             list(self.device_contracts),

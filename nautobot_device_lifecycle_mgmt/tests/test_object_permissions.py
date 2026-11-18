@@ -11,6 +11,7 @@ from nautobot.dcim.models import DeviceType
 
 from nautobot_device_lifecycle_mgmt.choices import ReportRunTypeChoices
 from nautobot_device_lifecycle_mgmt.models import (
+    ContractLCM,
     DeviceHardwareNoticeResult,
     DeviceSoftwareValidationResult,
     HardwareLCM,
@@ -228,3 +229,27 @@ class ValidatedSoftwareExtensionPermissionTest(PageExtensionPermissionTestCase):
                     ValidatedSoftwareLCM.objects.restrict(self.user, "view").get_for_object(obj),
                     [self.visible_policy],
                 )
+
+
+class ContractExtensionPermissionTest(PageExtensionPermissionTestCase):
+    """Contracts on Device pages are limited to contracts the user is permitted to view."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.visible_contract, hidden_contract = (
+            ContractLCM(name=name, start=datetime.date(2024, 1, 1), end=datetime.date(2030, 1, 1))
+            for name in ("VISIBLE-CONTRACT-A", "SECRET-CONTRACT-B")
+        )
+        for contract in (cls.visible_contract, hidden_contract):
+            contract.validated_save()
+            contract.devices.set([cls.device])
+
+    def setUp(self):
+        super().setUp()
+        self.add_permissions(
+            "nautobot_device_lifecycle_mgmt.view_contractlcm", constraints={"id": str(self.visible_contract.id)}
+        )
+
+    def test_device_page_excludes_restricted_contracts(self):
+        self.assertPageShowsOnly(self.device, visible=["VISIBLE-CONTRACT-A"], hidden=["SECRET-CONTRACT-B"])
