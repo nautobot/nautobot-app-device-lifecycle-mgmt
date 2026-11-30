@@ -13,9 +13,10 @@ from nautobot.apps.choices import JobResultStatusChoices
 from nautobot.apps.testing import TestCase, TransactionTestCase, create_job_result_and_run_job
 from nautobot.dcim.models import Platform, SoftwareVersion
 from nautobot.extras.models import Status
+from nautobot.tenancy.models import Tenant
 from requests.exceptions import ChunkedEncodingError, Timeout
 
-from nautobot_device_lifecycle_mgmt.choices import CVESeverityChoices, CVSSScoreSourceChoices
+from nautobot_device_lifecycle_mgmt.choices import CVESeverityChoices, CVSSScoreSourceChoices, ReportRunTypeChoices
 from nautobot_device_lifecycle_mgmt.jobs.cve_tracking import UNNAMED_CVSS_SOURCE, NistCveSyncSoftware
 from nautobot_device_lifecycle_mgmt.models import (
     CVELCM,
@@ -69,6 +70,8 @@ class DeviceSoftwareValidationFullReportTestCase(TransactionTestCase):
 
         self.devices = conftest.create_devices()
         device_platform, _ = Platform.objects.get_or_create(name="cisco_ios")
+        self.platform = device_platform
+        self.tenant = Tenant.objects.create(name="Tenant A")
 
         self.software_valid = SoftwareVersion.objects.create(
             platform=device_platform, version="15.2(1)T", status=active_status
@@ -77,15 +80,19 @@ class DeviceSoftwareValidationFullReportTestCase(TransactionTestCase):
             platform=device_platform, version="12.0(1)T", status=active_status
         )
 
-        # devices[0]: software with a matching ValidatedSoftwareLCM → is_validated=True
+        # devices[0]: cisco_ios, Tenant A, software with a matching ValidatedSoftwareLCM → is_validated=True
         self.devices[0].software_version = self.software_valid
+        self.devices[0].tenant = self.tenant
         self.devices[0].save()
 
-        # devices[1]: software but no ValidatedSoftwareLCM for it → is_validated=False
+        # devices[1]: cisco_ios, no tenant, software but no ValidatedSoftwareLCM for it → is_validated=False
         self.devices[1].software_version = self.software_no_vs
         self.devices[1].save()
 
-        # devices[2]: no software_version → is_validated=False, software=None
+        # devices[2]: other platform, Tenant A, no software_version → is_validated=False, software=None
+        self.devices[2].platform = Platform.objects.create(name="other_platform")
+        self.devices[2].tenant = self.tenant
+        self.devices[2].save()
 
         validated_software = ValidatedSoftwareLCM.objects.create(
             software=self.software_valid,
@@ -113,6 +120,55 @@ class DeviceSoftwareValidationFullReportTestCase(TransactionTestCase):
         result_no_sw = DeviceSoftwareValidationResult.objects.get(device=self.devices[2])
         self.assertFalse(result_no_sw.is_validated)
         self.assertIsNone(result_no_sw.software)
+
+    def _run_with_filters(self, **filters):
+        """Run the job with the given platform/tenant selections and return its results keyed by device."""
+        job_result = create_job_result_and_run_job(
+            "nautobot_device_lifecycle_mgmt.jobs.lifecycle_reporting",
+            "DeviceSoftwareValidationFullReport",
+            **{name: [str(obj.pk) for obj in objs] for name, objs in filters.items()},
+        )
+        self.assertEqual(job_result.status, JobResultStatusChoices.STATUS_SUCCESS)
+        return {result.device: result for result in DeviceSoftwareValidationResult.objects.all()}
+
+    def test_run_without_filters_validates_all_devices(self):
+        """Without platform or tenant filters every device is validated and the run is a full report run."""
+        results = self._run_with_filters()
+
+        self.assertEqual(set(results), set(self.devices))
+        self.assertTrue(results[self.devices[0]].is_validated)
+        self.assertFalse(results[self.devices[1]].is_validated)
+        self.assertFalse(results[self.devices[2]].is_validated)
+        for result in results.values():
+            self.assertEqual(result.run_type, ReportRunTypeChoices.REPORT_FULL_RUN)
+
+    def test_platform_filter_validates_devices_on_platform_for_any_tenant(self):
+        """A platform filter alone validates every device on that platform, with or without a tenant."""
+        results = self._run_with_filters(platforms=[self.platform])
+
+        self.assertEqual(set(results), {self.devices[0], self.devices[1]})
+        self.assertTrue(results[self.devices[0]].is_validated)
+        self.assertFalse(results[self.devices[1]].is_validated)
+        for result in results.values():
+            self.assertEqual(result.run_type, ReportRunTypeChoices.REPORT_FILTERED_RUN)
+
+    def test_tenant_filter_validates_devices_of_tenant_on_any_platform(self):
+        """A tenant filter alone validates every device of that tenant, whatever its platform."""
+        results = self._run_with_filters(tenants=[self.tenant])
+
+        self.assertEqual(set(results), {self.devices[0], self.devices[2]})
+        self.assertTrue(results[self.devices[0]].is_validated)
+        self.assertFalse(results[self.devices[2]].is_validated)
+        for result in results.values():
+            self.assertEqual(result.run_type, ReportRunTypeChoices.REPORT_FILTERED_RUN)
+
+    def test_platform_and_tenant_filters_validate_devices_matching_both(self):
+        """With both filters only devices on the platform and of the tenant are validated."""
+        results = self._run_with_filters(platforms=[self.platform], tenants=[self.tenant])
+
+        self.assertEqual(set(results), {self.devices[0]})
+        self.assertTrue(results[self.devices[0]].is_validated)
+        self.assertEqual(results[self.devices[0]].run_type, ReportRunTypeChoices.REPORT_FILTERED_RUN)
 
 
 class NistCveSyncSoftwareForceUpdateTestCase(unittest.TestCase):
