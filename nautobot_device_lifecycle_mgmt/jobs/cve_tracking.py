@@ -119,7 +119,7 @@ class NistCveSyncSoftware(Job):
         super().__init__(*args, **kwargs)
         self.nist_api_key = None
         self.nist_session = None
-        self.cvss_score_source = CVSSScoreSourceChoices.NVD
+        self.cvss_score_source = CVSSScoreSourceChoices.NIST
 
     def nist_session_init(self):
         """Initialize the NIST session."""
@@ -448,8 +448,8 @@ class NistCveSyncSoftware(Job):
 
         NIST's own scores are ``Primary`` entries. ``score_source`` picks the score:
 
-        - ``nvd``: NIST's score for the highest version NIST scored, else the highest version's first score.
-        - ``vendor``: the first non-NIST score for the highest version another source scored, else as ``nvd``.
+        - ``nist``: NIST's score for the highest version NIST scored, else the highest version's first score.
+        - ``vendor``: the first non-NIST score for the highest version another source scored, else as ``nist``.
         - ``highest_version``: the highest score of the highest version, NIST's on a tie.
 
         CVSS v2 severity is always derived from the base score. All other versions

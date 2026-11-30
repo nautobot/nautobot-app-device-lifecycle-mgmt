@@ -118,7 +118,7 @@ The `CVSS_SCORE_SOURCE` setting selects the score. Set it in the Admin UI under 
 
 | Value | Score used | If that source has no score |
 |---|---|---|
-| `nvd` (default) | NIST's own score for the highest CVSS version NIST has scored | The first score of the highest CVSS version, usually the vendor's |
+| `nist` (default) | NIST's own score for the highest CVSS version NIST has scored | The first score of the highest CVSS version, usually the vendor's |
 | `vendor` | The first non-NIST score for the highest CVSS version that another source has scored, usually the vendor's | NIST's own score for the highest CVSS version |
 | `highest_version` | The highest score for the highest CVSS version, NIST's own on a tie | Not applicable |
 

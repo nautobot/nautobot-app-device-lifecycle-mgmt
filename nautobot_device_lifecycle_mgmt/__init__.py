@@ -42,7 +42,7 @@ class NautobotDeviceLifecycleManagementConfig(NautobotAppConfig):
     }
     constance_config = {
         "CVSS_SCORE_SOURCE": ConstanceConfigItem(
-            default=CVSSScoreSourceChoices.NVD,
+            default=CVSSScoreSourceChoices.NIST,
             help_text="Whose CVSS score the NIST CVE Search Job uses. Run it with Force CVE Updates after a change.",
             field_type="dlm_cvss_score_source",
         ),
