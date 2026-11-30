@@ -25,7 +25,11 @@ class DeviceTypeHWLCM(TemplateExtension, metaclass=ABCMeta):
 
         return self.render(
             "nautobot_device_lifecycle_mgmt/inc/general_notice.html",
-            extra_context={"hw_notices": HardwareLCM.objects.filter(device_type=devtype_obj.pk)},
+            extra_context={
+                "hw_notices": HardwareLCM.objects.restrict(self.context["request"].user, "view").filter(
+                    device_type=devtype_obj.pk
+                )
+            },
         )
 
 
@@ -39,7 +43,9 @@ class DeviceTypeValidatedSoftwareLCM(
     def __init__(self, context):
         """Init setting up the DeviceTypeValidatedSoftwareLCM object."""
         super().__init__(context)
-        self.device_type_validated_software = ValidatedSoftwareLCM.objects.get_for_object(self.context["object"])
+        self.device_type_validated_software = ValidatedSoftwareLCM.objects.get_for_object(
+            self.context["object"]
+        ).restrict(self.context["request"].user, "view")
         self.validated_software_table = ValidatedSoftwareLCMTable(
             list(self.device_type_validated_software),
             orderable=False,
@@ -77,9 +83,11 @@ class DeviceHWLCM(TemplateExtension, metaclass=ABCMeta):
         order_fields.remove(expired_field)
         order_fields.insert(0, expired_field)
 
-        hw_notices = HardwareLCM.objects.filter(
-            Q(device_type=dev_obj.device_type) | Q(inventory_item__in=part_ids)
-        ).order_by("device_type", *order_fields)
+        hw_notices = (
+            HardwareLCM.objects.restrict(self.context["request"].user, "view")
+            .filter(Q(device_type=dev_obj.device_type) | Q(inventory_item__in=part_ids))
+            .order_by("device_type", *order_fields)
+        )
 
         return self.render(
             "nautobot_device_lifecycle_mgmt/inc/device_notice.html",
@@ -100,7 +108,11 @@ class InventoryItemHWLCM(TemplateExtension, metaclass=ABCMeta):
 
         return self.render(
             "nautobot_device_lifecycle_mgmt/inc/general_notice.html",
-            extra_context={"hw_notices": HardwareLCM.objects.filter(inventory_item=inv_item_obj.part_id)},
+            extra_context={
+                "hw_notices": HardwareLCM.objects.restrict(self.context["request"].user, "view").filter(
+                    inventory_item=inv_item_obj.part_id
+                )
+            },
         )
 
 
@@ -114,7 +126,7 @@ class DeviceValidatedSoftwareLCM(
     def __init__(self, context):
         """Init setting up the DeviceValidatedSoftwareLCM object."""
         super().__init__(context)
-        self.device_software = DeviceSoftware(item_obj=self.context["object"])
+        self.device_software = DeviceSoftware(item_obj=self.context["object"], user=self.context["request"].user)
 
     def right_page(self):
         """Display table on right side of page."""
@@ -139,7 +151,9 @@ class InventoryItemValidatedSoftwareLCM(
     def __init__(self, context):
         """Init setting up the InventoryItemValidatedSoftwareLCM object."""
         super().__init__(context)
-        self.inventory_item_software = InventoryItemSoftware(item_obj=self.context["object"])
+        self.inventory_item_software = InventoryItemSoftware(
+            item_obj=self.context["object"], user=self.context["request"].user
+        )
 
     def right_page(self):
         """Display table on right side of page."""
@@ -165,7 +179,10 @@ class DeviceContractLCM(
         """Init setting up the ContractLCM object."""
         super().__init__(context)
         self.device_contracts = (
-            ContractLCM.objects.get_for_object(self.context["object"]).order_by("name").order_by("-end")[:5]
+            ContractLCM.objects.get_for_object(self.context["object"])
+            .restrict(self.context["request"].user, "view")
+            .order_by("name")
+            .order_by("-end")[:5]
         )
         self.device_contracts_table = ContractLCMTable(
             list(self.device_contracts),
