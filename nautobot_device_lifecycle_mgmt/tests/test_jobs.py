@@ -723,7 +723,7 @@ class NistCveSyncSoftwareCvssScoreLogTestCase(NistCveSyncSoftwarePrepCveBase):
     """Test that NistCveSyncSoftware logs CVSS score details only when a CVE is created or updated."""
 
     SOURCE_MESSAGE = "CVSS score provided by %s for %s"
-    MISSING_SCORE_MESSAGE = "NIST did not provide a CVSS base score for %s; the CVSS Base Score is empty."
+    MISSING_SCORE_MESSAGE = "NVD did not provide a CVSS base score for %s; the CVSS Base Score is empty."
 
     def _dlc_cve(self):
         dlc_cve = mock.MagicMock(comments="")

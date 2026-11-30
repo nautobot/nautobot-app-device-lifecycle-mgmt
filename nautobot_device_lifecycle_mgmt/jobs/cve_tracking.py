@@ -598,7 +598,7 @@ class NistCveSyncSoftware(Job):
         """Log where a created or updated CVE's CVSS score came from, and warn if it has no base score.
 
         An info message names the score's source when the configured ``CVSS_SCORE_SOURCE`` had no score
-        for the CVE. A warning is logged when NIST provided a CVSS metric without a base score.
+        for the CVE. A warning is logged when NVD provided a CVSS metric without a base score.
 
         Args:
             dlc_cve (CVELCM): The CVE that was created or updated.
@@ -615,7 +615,7 @@ class NistCveSyncSoftware(Job):
             )
         if cve_info.get("cvss_base_score_missing"):
             self.logger.warning(
-                "NIST did not provide a CVSS base score for %s; the CVSS Base Score is empty.",
+                "NVD did not provide a CVSS base score for %s; the CVSS Base Score is empty.",
                 dlc_cve.name,
                 extra={"object": dlc_cve, "grouping": grouping},
             )

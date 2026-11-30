@@ -124,7 +124,7 @@ The `CVSS_SCORE_SOURCE` setting selects the score. Set it in the Admin UI under 
 
 - **When the configured source has no score**: the Job logs `CVSS score provided by <source> for <CVE>` as an info message under CVE Creation or CVE Updates when it creates or updates the CVE.
 
-- **When NIST provides a CVSS metric without a base score**: the CVSS Base Score is left empty, and the Job logs the warning `NIST did not provide a CVSS base score for <CVE>; the CVSS Base Score is empty.` when it creates or updates the CVE.
+- **When NVD provides a CVSS metric without a base score**: the CVSS Base Score is left empty, and the Job logs the warning `NVD did not provide a CVSS base score for <CVE>; the CVSS Base Score is empty.` when it creates or updates the CVE.
 
 - **Severity**: For v3.0 and later, the chosen score's `baseSeverity`. For v2, it is always derived from the base score (Low: 0.0-3.9, Medium: 4.0-6.9, High: 7.0-10.0).
 
