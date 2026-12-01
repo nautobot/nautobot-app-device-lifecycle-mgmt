@@ -12,10 +12,17 @@ class ItemSoftware:
 
     soft_obj_model = None
 
-    def __init__(self, item_obj):
-        """Initalize ItemSoftware object."""
+    def __init__(self, item_obj, user=None):
+        """Initalize ItemSoftware object.
+
+        Args:
+            item_obj: The `Device` or `InventoryItem` to compute validated software for.
+            user: When given, only validated software this user is permitted to view is considered.
+        """
         self.item_obj = item_obj
         self.validated_software_qs = ValidatedSoftwareLCM.objects.get_for_object(self.item_obj)
+        if user is not None:
+            self.validated_software_qs = self.validated_software_qs.restrict(user, "view")
         self.software = self.item_obj.software_version
 
     def get_validated_software_table(self):

@@ -1,6 +1,6 @@
 """Django models for the Lifecycle Management app."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 # from django.urls import reverse
 from django.core.exceptions import ValidationError
@@ -24,6 +24,7 @@ from nautobot_device_lifecycle_mgmt.software_filters import (
     InventoryItemSoftwareImageFilter,
     InventoryItemValidatedSoftwareFilter,
 )
+from nautobot_device_lifecycle_mgmt.utils import expiring_soon_days
 
 
 @extras_features(
@@ -105,11 +106,17 @@ class HardwareLCM(PrimaryModel):
             return False
         return today > getattr(self, "end_of_support")
 
-    def save(self, *args, **kwargs):
-        """Override save to assert a full clean."""
-        # Full clean to assert custom validation in clean() for ORM, etc.
-        super().full_clean()
-        super().save(*args, **kwargs)
+    @property
+    def expiring_soon(self):
+        """
+        Return True if the end of support date is within the next `expiring_soon_days` days.
+
+        If the end of support date has not been provided or has already passed, return False.
+        """
+        if not self.end_of_support:
+            return False
+        today = datetime.today().date()
+        return today <= self.end_of_support <= today + timedelta(days=expiring_soon_days())
 
     def clean(self):
         """Override clean to do custom validation."""
@@ -271,7 +278,7 @@ class ValidatedSoftwareLCMQuerySet(RestrictedQuerySet):
         elif isinstance(obj, InventoryItem):
             qs = InventoryItemValidatedSoftwareFilter(qs=self, item_obj=obj).filter_qs()  # pylint: disable=invalid-name
         elif isinstance(obj, DeviceType):
-            qs = ValidatedSoftwareLCM.objects.filter(device_types=obj)  # pylint: disable=invalid-name
+            qs = self.filter(device_types=obj)  # pylint: disable=invalid-name
         else:
             qs = self  # pylint: disable=invalid-name
 
@@ -345,12 +352,6 @@ class ValidatedSoftwareLCM(PrimaryModel):
             return self.end >= today >= self.start
 
         return today >= self.start
-
-    def save(self, *args, **kwargs):
-        """Override save to assert a full clean."""
-        # Full clean to assert custom validation in clean() for ORM, etc.
-        super().full_clean()
-        super().save(*args, **kwargs)
 
     def clean(self):
         """Override clean to do custom validation."""
@@ -602,12 +603,6 @@ class ContractLCM(PrimaryModel):
             return True
         return datetime.today().date() <= self.end
 
-    def save(self, *args, **kwargs):
-        """Override save to assert a full clean."""
-        # Full clean to assert custom validation in clean() for ORM, etc.
-        super().full_clean()
-        super().save(*args, **kwargs)
-
     def clean(self):
         """Override clean to do custom validation."""
         super().clean()
@@ -655,12 +650,6 @@ class ProviderLCM(OrganizationalModel):
     def display(self):
         """Return a display name for the ProviderLCM."""
         return f"Provider: {str(self)}"
-
-    def save(self, *args, **kwargs):
-        """Override save to assert a full clean."""
-        # Full clean to assert custom validation in clean() for ORM, etc.
-        super().full_clean()
-        super().save(*args, **kwargs)
 
 
 @extras_features(
@@ -745,8 +734,25 @@ class CVELCM(PrimaryModel):
         max_length=CHARFIELD_MAX_LENGTH, choices=choices.CVESeverityChoices, default=choices.CVESeverityChoices.NONE
     )
     cvss = models.FloatField(blank=True, null=True, verbose_name="CVSS Base Score")
-    cvss_v2 = models.FloatField(blank=True, null=True, verbose_name="CVSSv2 Score")
-    cvss_v3 = models.FloatField(blank=True, null=True, verbose_name="CVSSv3 Score")
+    cvss_vector = models.CharField(
+        max_length=CHARFIELD_MAX_LENGTH,
+        blank=True,
+        default="",
+        verbose_name="CVSS Vector",
+        help_text="CVSS vector string of the score used for the CVSS Base Score.",
+    )
+    cvss_v2 = models.FloatField(
+        blank=True,
+        null=True,
+        verbose_name="CVSSv2 Score",
+        help_text="Deprecated: will be removed in version 5.0. Migrate this data to a custom field.",
+    )
+    cvss_v3 = models.FloatField(
+        blank=True,
+        null=True,
+        verbose_name="CVSSv3 Score",
+        help_text="Deprecated: will be removed in version 5.0. Migrate this data to a custom field.",
+    )
     fix = models.CharField(max_length=255, blank=True, default="")
     comments = models.TextField(blank=True, default="")
     affected_softwares = models.ManyToManyField(

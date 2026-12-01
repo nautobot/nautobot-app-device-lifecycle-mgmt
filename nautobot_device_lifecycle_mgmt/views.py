@@ -13,6 +13,7 @@ from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, ExpressionWrapper, F, FloatField, Q
 from django.template import Context
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django_tables2 import RequestConfig
@@ -27,6 +28,7 @@ from nautobot.apps.ui import (
     ObjectsTablePanel,
     SectionChoices,
     StatsPanel,
+    Tab,
     Titles,
     ViewNameBreadcrumbItem,
 )
@@ -47,11 +49,13 @@ from nautobot.core.templatetags.helpers import (
 )
 from nautobot.core.views import generic
 from nautobot.dcim.models import Device, DeviceType, InventoryItem, SoftwareVersion
+from nautobot.dcim.tables import DeviceTable, InventoryItemTable
 from nautobot.extras.models import Role, Tag
 from nautobot.tenancy.models import Tenant
 
 from nautobot_device_lifecycle_mgmt import choices, filters, forms, helpers, models, tables
 from nautobot_device_lifecycle_mgmt.api import serializers
+from nautobot_device_lifecycle_mgmt.cvss import parse_cvss_vector
 
 PLUGIN_CFG = settings.PLUGINS_CONFIG["nautobot_device_lifecycle_mgmt"]
 
@@ -231,7 +235,48 @@ class ContractLCMUIViewSet(NautobotUIViewSet):
                 value_transforms={"cost": [intcomma]},
             ),
         ),
+        extra_tabs=(
+            Tab(
+                weight=Tab.WEIGHT_MAIN_TAB + 50,
+                tab_id="devices",
+                label="Devices",
+                panels=(
+                    ObjectsTablePanel(
+                        weight=100,
+                        section=SectionChoices.FULL_WIDTH,
+                        table_class=DeviceTable,
+                        table_filter="device_contracts",
+                        related_field_name="nautobot_device_lifecycle_mgmt_device_contracts",
+                        include_columns=["serial"],
+                        exclude_columns=["pk", "tenant", "rack", "role", "primary_ip", "actions"],
+                        add_button_route=None,
+                        show_table_config_button=False,
+                    ),
+                    ObjectsTablePanel(
+                        weight=200,
+                        section=SectionChoices.FULL_WIDTH,
+                        table_class=InventoryItemTable,
+                        table_attribute="inventory_items",
+                        related_field_name="nautobot_device_lifecycle_mgmt_contracts",
+                        exclude_columns=["pk", "label", "manufacturer", "asset_tag", "actions"],
+                        hide_hierarchy_ui=True,
+                        add_button_route=None,
+                        show_table_config_button=False,
+                    ),
+                ),
+            ),
+        ),
     )
+
+    def get_extra_context(self, request, instance=None):
+        """Attach the inventory items linked to the contract for the Devices tab."""
+        context = super().get_extra_context(request, instance)
+        if self.action == "retrieve":
+            instance.inventory_items = InventoryItem.objects.filter(
+                destination_for_associations__relationship__key="contractlcm_to_inventoryitem",
+                destination_for_associations__source_id=instance.pk,
+            )
+        return context
 
 
 class ProviderLCMUIViewSet(NautobotUIViewSet):
@@ -284,7 +329,12 @@ class CVEObjectFieldsPanel(ObjectFieldsPanel):
     """Custom fields panel for CVELCM."""
 
     def render_value(self, key, value, context):
-        """Render affected software as clickable links."""
+        """Render affected software as clickable links and the CVSS vector as an explanatory pop-up."""
+        if key == "cvss_vector":
+            cvss = parse_cvss_vector(value)
+            if cvss:
+                return render_to_string("nautobot_device_lifecycle_mgmt/inc/cvss_vector_modal.html", {"cvss": cvss})
+
         if key == "affected_softwares":
             queryset = value.all() if hasattr(value, "all") else value
 
@@ -324,6 +374,7 @@ class CVELCMUIViewSet(NautobotUIViewSet):
                     "description",
                     "severity",
                     "cvss",
+                    "cvss_vector",
                     "cvss_v2",
                     "cvss_v3",
                     "affected_softwares",
@@ -395,6 +446,9 @@ class ReportOverviewHelper(ContentTypePermissionRequiredMixin, generic.View):
             sizes.append(aggr[aggr_label])
             pie_chart_labels.append(chart_label)
             pie_chart_colors.append(color)
+
+        if not sizes:
+            return None
 
         explode = len(sizes) * (0.1,)
         fig1, ax1 = plt.subplots()
@@ -490,8 +544,8 @@ class ReportOverviewHelper(ContentTypePermissionRequiredMixin, generic.View):
         return aggr
 
     @staticmethod
-    def plot_barchart_visual_hardware_notice(qs, chart_attrs):  # pylint: disable=too-many-locals
-        """Construct report visual from queryset."""
+    def plot_barchart_visual_hardware_notice(qs, chart_attrs, hardware_notices):  # pylint: disable=too-many-locals
+        """Construct report visual from queryset, labeling bars with End of Support dates from `hardware_notices`."""
         barchart_bar_width_min = 0.7
         barchart_bar_width = max(barchart_bar_width_min, PLUGIN_CFG["barchart_bar_width"])
         barchart_width = PLUGIN_CFG["barchart_width"]
@@ -505,7 +559,7 @@ class ReportOverviewHelper(ContentTypePermissionRequiredMixin, generic.View):
         for device_type in qs:
             # Get the End of Support date
             try:
-                hw_notice = models.HardwareLCM.objects.get(device_type__id=device_type[chart_attrs["device_type_id"]])
+                hw_notice = hardware_notices.get(device_type__id=device_type[chart_attrs["device_type_id"]])
                 eos_date = hw_notice.end_of_support
             except ObjectDoesNotExist:
                 eos_date = "Never"
@@ -590,7 +644,7 @@ class HardwareNoticeDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: disab
     #
     def get_global_aggr(self, request):
         """Get global aggregation of device hardware notices."""
-        qs = models.DeviceHardwareNoticeResult.objects
+        qs = models.DeviceHardwareNoticeResult.objects.restrict(request.user, "view")
 
         if self.filterset_class is not None:
             qs = self.filterset_class(request.GET, queryset=qs).qs
@@ -612,7 +666,8 @@ class HardwareNoticeDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: disab
         context = super().get_extra_context(request, instance)
         try:
             report_last_run = (
-                models.DeviceHardwareNoticeResult.objects.filter(run_type=choices.ReportRunTypeChoices.REPORT_FULL_RUN)
+                models.DeviceHardwareNoticeResult.objects.restrict(request.user, "view")
+                .filter(run_type=choices.ReportRunTypeChoices.REPORT_FULL_RUN)
                 .latest("last_updated")
                 .last_run
             )
@@ -622,7 +677,8 @@ class HardwareNoticeDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: disab
         device_aggr = self.get_global_aggr(request)
 
         device_type_qs = (
-            models.DeviceHardwareNoticeResult.objects.values(
+            models.DeviceHardwareNoticeResult.objects.restrict(request.user, "view")
+            .values(
                 "device__device_type__model",
                 "device__device_type__id",
             )
@@ -662,7 +718,9 @@ class HardwareNoticeDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: disab
         context["device_aggr"] = device_aggr
         context["device_visual"] = ReportOverviewHelper.plot_piechart_visual(device_aggr, pie_chart_attrs)
         context["bar_chart"] = ReportOverviewHelper.plot_barchart_visual_hardware_notice(
-            device_type_qs, bar_chart_attrs
+            device_type_qs,
+            bar_chart_attrs,
+            hardware_notices=models.HardwareLCM.objects.restrict(request.user, "view"),
         )
         context["report_last_run"] = report_last_run
         return context
@@ -700,7 +758,7 @@ class ValidatedSoftwareDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: di
 
     def get_global_aggr(self, request):
         """Get device global software validation aggregation."""
-        qs = models.DeviceSoftwareValidationResult.objects
+        qs = models.DeviceSoftwareValidationResult.objects.restrict(request.user, "view")
 
         if self.filterset_class is not None:
             filtered_qs = self.filterset_class(request.GET, queryset=qs).qs
@@ -721,20 +779,26 @@ class ValidatedSoftwareDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: di
         context = super().get_extra_context(request, instance)
         try:
             report_last_run = (
-                models.DeviceSoftwareValidationResult.objects.filter(
-                    run_type=choices.ReportRunTypeChoices.REPORT_FULL_RUN
-                )
+                models.DeviceSoftwareValidationResult.objects.restrict(request.user, "view")
+                .filter(run_type=choices.ReportRunTypeChoices.REPORT_FULL_RUN)
                 .latest("last_updated")
                 .last_run
             )
         except models.DeviceSoftwareValidationResult.DoesNotExist:  # pylint: disable=no-member
             report_last_run = None
 
+        latest_result = models.DeviceSoftwareValidationResult.objects.only("run_type").order_by("-last_run").first()
+        context["report_has_results"] = latest_result is not None
+        context["report_last_run_filtered"] = bool(
+            latest_result and latest_result.run_type == choices.ReportRunTypeChoices.REPORT_FILTERED_RUN
+        )
+
         device_aggr = self.get_global_aggr(request)
 
         # Platform-level aggregation for bar chart
         platform_qs = (
-            models.DeviceSoftwareValidationResult.objects.values("device__platform__name")
+            models.DeviceSoftwareValidationResult.objects.restrict(request.user, "view")
+            .values("device__platform__name")
             .distinct()
             .annotate(
                 total=Count("device__platform__name"),
@@ -768,50 +832,6 @@ class ValidatedSoftwareDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: di
         context["bar_chart"] = ReportOverviewHelper.plot_barchart_visual(platform_qs, bar_chart_attrs)
         context["report_last_run"] = report_last_run
         return context
-
-    def queryset_to_csv(self, request=None):
-        """Export queryset of objects as comma-separated value (CSV)."""
-        csv_data = []
-
-        # Get extra context for aggregation values
-        extra_content = self.get_extra_context(self.request)
-
-        # Add summary row
-        csv_data.append(",".join(["Type", "Total", "Valid", "Invalid", "No Software", "Compliance"]))
-        csv_data.append(
-            ",".join(
-                ["Devices"]
-                + [
-                    f"{val:.2f} %" if key == "valid_percent" else str(val)
-                    for key, val in extra_content["device_aggr"].items()
-                    if key != "name"
-                ]
-            )
-        )
-        csv_data.append("")
-
-        qs = self.queryset.values(
-            "device__device_type__model", "total", "valid", "invalid", "no_software", "valid_percent"
-        )
-
-        if qs is not None and len(qs) > 0:
-            # Add header row for device model details
-            csv_data.append(
-                ",".join(
-                    [
-                        "Device Model" if item == "device__device_type__model" else item.replace("_", " ").title()
-                        for item in qs[0].keys()
-                    ]
-                )
-            )
-
-            # Add each row
-            for obj in qs:
-                csv_data.append(
-                    ",".join([f"{val:.2f} %" if key == "valid_percent" else str(val) for key, val in obj.items()])
-                )
-
-        return "\n".join(csv_data)
 
 
 class DeviceHardwareNoticeResultUIViewSet(ObjectListViewMixin):  # pylint: disable=abstract-method
@@ -897,7 +917,7 @@ class ValidatedSoftwareInventoryItemReportUIViewSet(ObjectListViewMixin):  # pyl
         Returns:
             inventory_aggr: inventory item global report dict
         """
-        qs = models.InventoryItemSoftwareValidationResult.objects
+        qs = models.InventoryItemSoftwareValidationResult.objects.restrict(request.user, "view")
         if self.filterset_class is not None:
             filtered_qs = self.filterset_class(request.GET, queryset=qs).qs
         else:
@@ -918,9 +938,8 @@ class ValidatedSoftwareInventoryItemReportUIViewSet(ObjectListViewMixin):  # pyl
         # Get the last full report run
         try:
             report_last_run = (
-                models.InventoryItemSoftwareValidationResult.objects.filter(
-                    run_type=choices.ReportRunTypeChoices.REPORT_FULL_RUN
-                )
+                models.InventoryItemSoftwareValidationResult.objects.restrict(request.user, "view")
+                .filter(run_type=choices.ReportRunTypeChoices.REPORT_FULL_RUN)
                 .latest("last_updated")
                 .last_run
             )
@@ -931,7 +950,8 @@ class ValidatedSoftwareInventoryItemReportUIViewSet(ObjectListViewMixin):  # pyl
 
         # Prepare platform-level aggregation for bar chart
         platform_qs = (
-            models.InventoryItemSoftwareValidationResult.objects.values("inventory_item__manufacturer__name")
+            models.InventoryItemSoftwareValidationResult.objects.restrict(request.user, "view")
+            .values("inventory_item__manufacturer__name")
             .distinct()
             .annotate(
                 total=Count("inventory_item__manufacturer__name"),
@@ -965,49 +985,6 @@ class ValidatedSoftwareInventoryItemReportUIViewSet(ObjectListViewMixin):  # pyl
         context["bar_chart"] = ReportOverviewHelper.plot_barchart_visual(platform_qs, bar_chart_attrs)
         context["report_last_run"] = report_last_run
         return context
-
-    def queryset_to_csv(self):
-        """Export queryset of objects as comma-separated value (CSV)."""
-        csv_data = []
-        csv_data.append(",".join(["Type", "Total", "Valid", "Invalid", "No Software", "Compliance"]))
-        csv_data.append(
-            ",".join(
-                ["Inventory Items"]
-                + [
-                    f"{val:.2f} %" if key == "valid_percent" else str(val)
-                    for key, val in self.get_extra_context(self.request).get("inventory_aggr", {}).items()
-                    if key != "name"
-                ]
-            )
-        )
-        csv_data.append(",".join([]))
-
-        qs = self.queryset.values(
-            "inventory_item__part_id",
-            "inventory_item__name",
-            "inventory_item__device__name",
-            "inventory_item__device__pk",
-            "total",
-            "valid",
-            "invalid",
-            "no_software",
-            "valid_percent",
-        )
-        if qs:
-            csv_data.append(
-                ",".join(
-                    [
-                        "Part ID" if item == "inventory_item__part_id" else item.replace("_", " ").title()
-                        for item in qs[0].keys()
-                    ]
-                )
-            )
-            for obj in qs:
-                csv_data.append(
-                    ",".join([f"{val:.2f} %" if key == "valid_percent" else str(val) for key, val in obj.items()])
-                )
-
-        return "\n".join(csv_data)
 
 
 class InventoryItemSoftwareValidationResultUIViewSet(ObjectListViewMixin):  # pylint: disable=abstract-method

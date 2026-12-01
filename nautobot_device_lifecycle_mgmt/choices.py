@@ -75,10 +75,12 @@ class ReportRunTypeChoices(ChoiceSet):
 
     REPORT_SINGLE_OBJECT_RUN = "single-object-run"
     REPORT_FULL_RUN = "full-report-run"
+    REPORT_FILTERED_RUN = "filtered-report-run"
 
     CHOICES = (
         (REPORT_SINGLE_OBJECT_RUN, "Single Object Run"),
         (REPORT_FULL_RUN, "Full Report Run"),
+        (REPORT_FILTERED_RUN, "Filtered Report Run"),
     )
 
 
@@ -97,4 +99,18 @@ class CVESeverityChoices(ChoiceSet):
         (MEDIUM, MEDIUM),
         (LOW, LOW),
         (NONE, NONE),
+    )
+
+
+class CVSSScoreSourceChoices(ChoiceSet):
+    """Choices for the source of the CVSS Base Score that the NIST CVE Search Job sets on a CVE."""
+
+    NIST = "nist"
+    VENDOR = "vendor"
+    HIGHEST_VERSION = "highest_version"
+
+    CHOICES = (
+        (NIST, "NIST"),
+        (VENDOR, "Vendor"),
+        (HIGHEST_VERSION, "Highest CVSS version"),
     )

@@ -16,18 +16,46 @@ When creating a CVE object, the following fields are available. Fields in **bold
 | Status | The current status of the CVE (requires a [Status object](https://docs.nautobot.com/projects/core/en/stable/models/extras/status/) to be created and associated to the CVE model) |
 | Description | The description of the CVE |
 | Severity | The severity (Low, Medium, High, Critical) of the CVE |
-| CVSS Base Score | The Base (v1) Common Vulnerability Scoring System of the CVE |
-| CVSSv2 Score | The CVSSv2 Score |
-| CVSSv3 Score | The CVSSv3 Score |
+| CVSS Base Score | The Common Vulnerability Scoring System base score of the CVE. The NIST CVE Search Job populates this from NIST's own score for the highest CVSS version that NIST has scored, or, if NIST has not scored the CVE, from the first score listed for the highest CVSS version, whatever its source |
+| CVSS Vector | The CVSS vector string for the CVSS version used for the CVSS Base Score and Severity. The version is shown by the vector's prefix (for example `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`); CVSS v2 vectors have no prefix (for example `AV:N/AC:L/Au:N/C:P/I:P/A:P`), and the CVE form removes a `CVSS:2.0/` prefix. On the CVE detail page, click the vector to open a pop-up that explains each metric and links to the official CVSS calculator. The NIST CVE Search Job populates this automatically |
+| CVSSv2 Score | **Deprecated.** Legacy field retained for backward compatibility. The NIST CVE Search Job populates this with the CVSS v2 exploitability score, or leaves it empty if NIST does not provide one |
+| CVSSv3 Score | **Deprecated.** Legacy field retained for backward compatibility. The NIST CVE Search Job populates this with the CVSS v3.1 (or v3.0) exploitability score, or leaves it empty if NIST does not provide one |
 | Affected Softwares | Software versions affected by this CVE |
 | Fix | The software fix (if available) for the CVE |
 | Comments | Any additional comments or details about the CVE |
 | Tags | Arbitrary [tag objects](https://docs.nautobot.com/projects/core/en/stable/models/extras/tag/) that can be applied to this CVE |
 | Last Modified Date | The date that the CVE record was last modified |
 
+!!! warning "Deprecated fields"
+    The CVSSv2 Score (`cvss_v2`) and CVSSv3 Score (`cvss_v3`) fields are deprecated and will be removed in version 5.0 of this app. If you rely on these fields (for example in the REST API, GraphQL, filters, or export templates), plan to migrate to a custom field before upgrading to version 5.0.
+
 !!! note
     In addition to these standard fields, you can also add one or more [Custom Fields](https://docs.nautobot.com/projects/core/en/stable/models/extras/customfield/) to the model.
 
+### CVE Detail View
+
+The CVE detail view shows the CVE's Severity and CVSS Base Score alongside the CVSS Vector they were taken from. The deprecated CVSSv2 Score and CVSSv3 Score fields are still shown for backward compatibility.
+
+![CVE detail view showing the Severity, CVSS Base Score, and CVSS Vector fields](../images/ss_lcm_cve_view_light.png#only-light){ .on-glb }
+![CVE detail view showing the Severity, CVSS Base Score, and CVSS Vector fields](../images/ss_lcm_cve_view_dark.png#only-dark){ .on-glb }
+
+### Editing a CVE
+
+When editing a CVE, the CVSS Vector can be entered or updated alongside the CVSS Base Score. The form rejects a CVSS Vector that uses an unsupported CVSS version, or that has a malformed segment or a metric the CVSS version does not define. The deprecated CVSSv2 Score and CVSSv3 Score fields show a deprecation notice below each field.
+
+![CVE edit form showing the CVSS Vector field and the deprecation notices on the CVSSv2 Score and CVSSv3 Score fields](../images/ss_lcm_cve_edit_light.png#only-light){ .on-glb }
+![CVE edit form showing the CVSS Vector field and the deprecation notices on the CVSSv2 Score and CVSSv3 Score fields](../images/ss_lcm_cve_edit_dark.png#only-dark){ .on-glb }
+
+### CVSS Vector Details
+
+On the CVE detail view, click the CVSS Vector to open a pop-up that explains the vector. Each metric in the vector is listed with its full name, its value, and a description of what the metric measures. CVSS v2.0, v3.0, v3.1, and v4.0 vectors are supported, including the optional CVSS v3.x temporal and environmental metrics and the CVSS v4.0 threat, environmental, and supplemental metrics. The pop-up leaves out blank and malformed segments. A segment that names a metric the CVSS version does not define is listed with its raw text and no description.
+
+![CVSS vector pop-up listing each metric of a CVSS v4.0 vector with its value and description](../images/ss_lcm_cve_cvss_details_light.png#only-light){ .on-glb }
+![CVSS vector pop-up listing each metric of a CVSS v4.0 vector with its value and description](../images/ss_lcm_cve_cvss_details_dark.png#only-dark){ .on-glb }
+
+The **Open in CVSS vX.Y calculator** button, for example **Open in CVSS v3.1 calculator**, opens the vector in the official calculator for its CVSS version in a new tab: the [FIRST CVSS calculator](https://www.first.org/cvss/) for CVSS v3.0, v3.1, and v4.0, or the [NVD CVSS v2 calculator](https://nvd.nist.gov/vuln-metrics/cvss/v2-calculator) for CVSS v2.0. The calculator shows how the vector's metrics produce the CVSS Base Score.
+
+![FIRST CVSS v4.0 calculator with the metrics from the CVE's vector selected, showing a score of 9.3 (Critical)](../images/ss_lcm_cvss_calculator.png){ .on-glb }
 
 ### Software Association
 
@@ -78,6 +106,30 @@ The NTC Nautobot Device Lifecycle Management app now supports automated CVE disc
 !!! note
     If a record is updated due to a mismatched Modified Date against NIST, a comment will be added to the TOP of the comments section notifying of an update and the timestamp that the record was locally modified.  The record's Last Modifed Date will be updated to show when the record itself was modifed in NIST.
 
+!!! note
+    The Job sets the CVE's CVSS Base Score and Severity from one score in the CVE's NIST record, and stores that score's vector string in the CVSS Vector field. A NIST record can hold several scores for each CVSS version: NIST's own score (`Primary`) and scores from other sources such as the vendor (`Secondary`).
+
+!!! warning "Run the Job with Force CVE Updates after upgrading"
+    After upgrading to v4.3.0, run the Job once with **Force CVE Updates** checked. The Job only updates an existing CVE when its Modified Date in NIST differs from the CVE's Last Modified Date, so without a forced run existing CVEs keep their previous CVSS Base Score, Severity, CVSSv2 Score and CVSSv3 Score, and their CVSS Vector stays empty, until NIST modifies the CVE record. A forced run updates every CVE that NIST returns for your Software Versions, regardless of its Last Modified Date. See the [upgrade guide](../admin/upgrade.md#migrating-to-dlm-app-version-430).
+
+### CVSS Score Priorities and Logic
+
+The `CVSS_SCORE_SOURCE` setting selects the score. Set it in the Admin UI under **Configuration > Config**, in the Nautobot Device Lifecycle Management section, or in `PLUGINS_CONFIG`, which takes precedence. After changing it, run the Job with **Force CVE Updates** to update existing CVEs.
+
+| Value | Score used | If that source has no score |
+|---|---|---|
+| `nist` (default) | NIST's own score for the highest CVSS version NIST has scored | The first score of the highest CVSS version, usually the vendor's |
+| `vendor` | The first non-NIST score for the highest CVSS version that another source has scored, usually the vendor's | NIST's own score for the highest CVSS version |
+| `highest_version` | The highest score for the highest CVSS version, NIST's own on a tie | Not applicable |
+
+- **When the configured source has no score**: the Job logs `CVSS score provided by <source> for <CVE>` as an info message under CVE Creation or CVE Updates when it creates or updates the CVE.
+
+- **When NVD provides a CVSS metric without a base score**: the CVSS Base Score is left empty, and the Job logs the warning `NVD did not provide a CVSS base score for <CVE>; the CVSS Base Score is empty.` when it creates or updates the CVE.
+
+- **Severity**: For v3.0 and later, the chosen score's `baseSeverity`. For v2, it is always derived from the base score (Low: 0.0-3.9, Medium: 4.0-6.9, High: 7.0-10.0).
+
+- **Deprecated CVSSv2 Score and CVSSv3 Score fields**: Set to the CVSS v2 and v3.x exploitability scores, preferring NIST's own score for each version. They do not depend on which version the CVSS Base Score came from.
+
 ### External Integration
 An External Integration must be created and configured in order to use the NIST NVD API for automatic software CVE discovery. On this note, the following is installed for you:
 
@@ -85,8 +137,12 @@ An External Integration must be created and configured in order to use the NIST 
     - ``api_call_delay``: A delay between API calls in seconds (default: 6).  NIST Recommends a minimum value of 6 to prevent overloading resources.
     - ``retries``: Controls how the job handles transient failures from the NIST API. There are two retry layers:
         - HTTP status retries at the session layer (502/503/504).
-        - Transport-level failures at the job layer — `requests.exceptions.ConnectionError`, `ChunkedEncodingError` (e.g., HTTP/2 stream resets such as `Stream X was reset by remote peer`), and `Timeout`. On a transport-level failure the job closes the existing NIST session, re-initializes a fresh one via `nist_session_init`, sleeps `backoff * attempt` seconds, and retries the same URL up to `max_attempts` times before re-raising. HTTP errors and JSON decode errors are not retried at the job layer and propagate immediately.
-        - ``max_attempts``: The maximum number of attempts (default: 3). Used by both layers above.
+        - Transport-level failures at the job layer — any `requests.exceptions.RequestException` (e.g., `ConnectionError`, `ChunkedEncodingError` from HTTP/2 stream resets such as `Stream X was reset by remote peer`, and `Timeout`). On such a failure the job closes the existing NIST session, re-initializes a fresh one via `nist_session_init`, sleeps `backoff * attempt` seconds, and retries the same URL up to `max_attempts` times before re-raising. The following errors are **not** retried at the job layer. The job logs them and raises them immediately, because retrying would fail the same way:
+            - `HTTPError` responses (4xx/5xx).
+            - `RetryError`, raised when the session layer has used up its retries for a 502/503/504 response. The session layer has already retried these, so the job does not repeat them.
+            - Invalid JSON in the response body.
+            - Malformed request or configuration errors: `MissingSchema`, `InvalidSchema`, `InvalidURL`, `InvalidHeader`, `InvalidProxyURL`, `URLRequired`, and `TooManyRedirects`.
+        - ``max_attempts``: The maximum number of attempts (default: 3). Used by both layers above, but each layer counts it differently. The session layer allows up to `max_attempts` retries after the first request. The job layer makes at most `max_attempts` requests in total and treats values below 1 as 1.
         - ``backoff``: The backoff factor for the retry attempts (default: 2). At the session layer this is the urllib3 `backoff_factor`; at the job layer this is the multiplier applied as `backoff * attempt` before each rebuild-and-retry.
 - A new Secrets Group object named ``NAUTOBOT DLM NIST SECRETS GROUP`` used for access to the NIST API Key from the External Integration.
 - A new Secret object named ``NAUTOBOT DLM NIST API KEY``.  This object is created for you during setup with minimum defaults.  The Secret name must be exactly as above, but you will need to configure the Secret to properly access the NIST API Key.
@@ -158,6 +214,8 @@ If your platform is not in the above listings the entry will be skipped leaving 
 Automated discovery is used by running the ``NIST - Software CVE Search`` Job.
 
 To run this job, use the "Jobs" menu dropdown and navigate to the **CVE Tracking** section. The jobs will appear here and all you will need to do is click the play button in order to use the default External Integration[^1].  If you have configured additional Integrations, you may select the External Integration that you want to use.  **As stated previously, the name of the External Integration does not matter, but the External Integration must contain a SecretsGroup and Secret named as above**.
+
+You may also optionally select one or more **Software Versions** to limit the search to just those versions. Leaving this field empty searches all Software Versions (the previous default behavior).
 
 ![](../images/ss_lcm_cve_nist_job_light.png#only-light){ .on-glb }
 ![](../images/ss_lcm_cve_nist_job_dark.png#only-dark){ .on-glb }
