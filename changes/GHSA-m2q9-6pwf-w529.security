@@ -1,0 +1,1 @@
+Fixed hardware notices on Device, Device Type, and Inventory Item pages ignoring object-level permission constraints.

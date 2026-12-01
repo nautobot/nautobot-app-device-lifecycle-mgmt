@@ -1,0 +1,4 @@
+Fixed the `NIST - Software CVE Search` job to retry any transient `requests` failure instead of only a fixed list of transport errors. HTTP errors, invalid JSON responses, and malformed request or configuration errors (such as `MissingSchema`, `InvalidURL`, and `TooManyRedirects`) are not retried.
+Fixed the `NIST - Software CVE Search` job to stop retrying 502/503/504 responses at the job layer after the session layer has used up its retries for them.
+Fixed the `NIST - Software CVE Search` job to make at least one request when the `max_attempts` retry setting is below 1.
+Fixed the default `backoff` retry setting of the `NIST - Software CVE Search` job to be 2, matching the documentation and the default External Integration.
