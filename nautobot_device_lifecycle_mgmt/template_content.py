@@ -180,8 +180,7 @@ class DeviceContractLCM(
         self.device_contracts = (
             ContractLCM.objects.get_for_object(self.context["object"])
             .restrict(self.context["request"].user, "view")
-            .order_by("-end")
-            .order_by("name")[:5]
+            .order_by("-end", "name")[:5]
         )
         self.device_contracts_table = ContractLCMTable(
             list(self.device_contracts),
