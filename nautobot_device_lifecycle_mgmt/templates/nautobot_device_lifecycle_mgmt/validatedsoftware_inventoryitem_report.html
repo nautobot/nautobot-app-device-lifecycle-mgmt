@@ -2,6 +2,7 @@
 {% load buttons %}
 {% load static %}
 {% load helpers %}
+{% load lifecycle_report_links %}
 
 {% block buttons %}
 <div class="btn-group">
@@ -48,29 +49,37 @@
                 <tbody>
                     <tr class="even">
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}">
+                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}{% report_link_querystring %}">
                                 Inventory Items
                             </a>
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}">
-                                {% if inventory_aggr.total is not None %} {{ inventory_aggr.total }} {% else %} -- {% endif %}
-                            </a>
+                            {% if inventory_aggr.total %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}{% report_link_querystring %}">{{ inventory_aggr.total }}</a>
+                            {% else %}
+                                {{ inventory_aggr.total|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}?valid=True">
-                                {% if inventory_aggr.valid is not None %} {{ inventory_aggr.valid }} {% else %} -- {% endif %}
-                            </a>
+                            {% if inventory_aggr.valid %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}{% report_link_querystring valid=True %}">{{ inventory_aggr.valid }}</a>
+                            {% else %}
+                                {{ inventory_aggr.valid|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}?valid=False">
-                                {% if inventory_aggr.invalid is not None %} {{ inventory_aggr.invalid }} {% else %} -- {% endif %}
-                            </a>
+                            {% if inventory_aggr.invalid %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}{% report_link_querystring valid=False exclude_sw_missing=True %}">{{ inventory_aggr.invalid }}</a>
+                            {% else %}
+                                {{ inventory_aggr.invalid|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}?sw_missing_only=True">
-                                {% if inventory_aggr.no_software is not None %} {{ inventory_aggr.no_software }} {% else %} -- {% endif %}
-                            </a>
+                            {% if inventory_aggr.no_software %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list' %}{% report_link_querystring sw_missing_only=True %}">{{ inventory_aggr.no_software }}</a>
+                            {% else %}
+                                {{ inventory_aggr.no_software|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>{% if inventory_aggr.valid_percent is not None %} {{ inventory_aggr.valid_percent }} % {% else %} -- {% endif %}</td>
                         <td>{% if inventory_visual %}<a target="_blank" href="data:image/png;base64,{{ inventory_visual|safe }}" title="Inventory Pie Chart">
@@ -88,7 +97,15 @@
             </table>
             <h3 class="text-center m-2 p-3">Inventory Item Part ID Summary</h3>
             <div class="col-md-12">
-                {% include table_template|default:"panel_table.html" %}
+                <div id="object_table_wrapper"
+                     hx-get=""
+                     hx-params="*"
+                     hx-select="#object_table"
+                     hx-select-oob="#paginator"
+                     hx-trigger="load"
+                >
+                    {% include table_template|default:"panel_table.html" with table_id="object_table" %}
+                </div>
                 {% include "inc/paginator.html" with paginator=table.paginator page=table.page %}
                 <div class="clearfix"></div>
             </div>

@@ -2,6 +2,7 @@
 {% load buttons %}
 {% load static %}
 {% load helpers %}
+{% load lifecycle_report_links %}
 
 {% block buttons %}
 <div class="btn-group">
@@ -51,29 +52,37 @@
                 <tbody>
                     <tr class="even">
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}">
+                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring %}">
                                 Devices
                             </a>
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}">
-                                {% if device_aggr.total is not None %} {{ device_aggr.total }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.total %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring %}">{{ device_aggr.total }}</a>
+                            {% else %}
+                                {{ device_aggr.total|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}?valid=True">
-                                {% if device_aggr.valid is not None %} {{ device_aggr.valid }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.valid %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring valid=True %}">{{ device_aggr.valid }}</a>
+                            {% else %}
+                                {{ device_aggr.valid|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}?valid=False">
-                                {% if device_aggr.invalid is not None %} {{ device_aggr.invalid }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.invalid %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring valid=False exclude_sw_missing=True %}">{{ device_aggr.invalid }}</a>
+                            {% else %}
+                                {{ device_aggr.invalid|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}?sw_missing_only=True">
-                                {% if device_aggr.no_software is not None %} {{ device_aggr.no_software }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.no_software %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring sw_missing_only=True %}">{{ device_aggr.no_software }}</a>
+                            {% else %}
+                                {{ device_aggr.no_software|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>{% if device_aggr.valid_percent is not None %} {{ device_aggr.valid_percent }} % {% else %} -- {% endif %}</td>
                         <td>
@@ -92,7 +101,15 @@
             </table>
             <h3 class="text-center m-2 p-3">Device Type Summary</h3>
             <div class="col-md-12">
-                {% include table_template|default:"panel_table.html" %}
+                <div id="object_table_wrapper"
+                     hx-get=""
+                     hx-params="*"
+                     hx-select="#object_table"
+                     hx-select-oob="#paginator"
+                     hx-trigger="load"
+                >
+                    {% include table_template|default:"panel_table.html" with table_id="object_table" %}
+                </div>
                 {% include "inc/paginator.html" with paginator=table.paginator page=table.page %}
                 <div class="clearfix"></div>
             </div>

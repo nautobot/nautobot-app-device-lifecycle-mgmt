@@ -67,8 +67,9 @@ class ReportTableLinkTest(TestCase):
 
     def test_links_url_encode_the_filter_value(self):
         """A `+` in a model or part ID must reach the linked view as `%2B`, not be decoded as a space."""
-        device_type_row = {"device__device_type__model": "C9300-24P+", "total": 2, "valid": 1, "invalid": 1}
-        part_id_row = {"inventory_item__part_id": "C9300-NM-8X+", "total": 2, "valid": 1, "invalid": 1}
+        counts = {"total": 3, "valid": 1, "invalid": 1, "no_software": 1}
+        device_type_row = {"device__device_type__model": "C9300-24P+", **counts}
+        part_id_row = {"inventory_item__part_id": "C9300-NM-8X+", **counts}
         cases = (
             (
                 DeviceHardwareNoticeResultTable,
