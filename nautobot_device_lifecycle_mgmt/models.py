@@ -278,7 +278,7 @@ class ValidatedSoftwareLCMQuerySet(RestrictedQuerySet):
         elif isinstance(obj, InventoryItem):
             qs = InventoryItemValidatedSoftwareFilter(qs=self, item_obj=obj).filter_qs()  # pylint: disable=invalid-name
         elif isinstance(obj, DeviceType):
-            qs = ValidatedSoftwareLCM.objects.filter(device_types=obj)  # pylint: disable=invalid-name
+            qs = self.filter(device_types=obj)  # pylint: disable=invalid-name
         else:
             qs = self  # pylint: disable=invalid-name
 
