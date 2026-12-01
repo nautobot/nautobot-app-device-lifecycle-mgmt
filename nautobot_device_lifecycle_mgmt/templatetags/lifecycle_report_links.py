@@ -22,7 +22,7 @@ def report_link_querystring(context, **link_params):
         (str): The querystring with a leading `?`, or an empty string when there are no parameters.
     """
     request = context.get("request")
-    params = request.GET.copy() if request is not None else QueryDict(mutable=True)
+    params = request.GET.copy() if request else QueryDict(mutable=True)
     for param in ObjectListViewMixin.non_filter_params:
         params.pop(param, None)
     for param, value in link_params.items():
