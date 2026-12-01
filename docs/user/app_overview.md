@@ -14,8 +14,8 @@ Devices and their components, both hardware, and software, have fixed-period ven
 With the Device Lifecycle Management app, you can capture the processes related to the device's lifecycle in Nautobot, alongside existing device data. Lifecycle information that you can record includes:
 
 - Hardware EOL and end-of-support dates
-- Software and software image information - deprecated in 3.0, will be removed in 4.0. This functionality is present natively in Nautobot as of version 2.2.0.
-- Software version present on the device - deprecated in 3.0, will be removed in 4.0. This functionality is present natively in Nautobot as of version 2.2.0.
+- Software and software image information - deprecated in 3.0, will be removed in 5.0. This functionality is present natively in Nautobot as of version 2.2.0.
+- Software version present on the device - deprecated in 3.0, will be removed in 5.0. This functionality is present natively in Nautobot as of version 2.2.0.
 - Organizationally approved software versions
 - Software and hardware support contracts
 - Common Vulnerabilities and Exposures (CVEs)
@@ -41,11 +41,11 @@ Nautobot Device Lifecycle App is maintained by Network to Code and members of th
 
 The following custom relationships are automatically created by the app:
 
-- **Software on Device** - links Software version to Device - deprecated in 3.0, will be removed in 4.0. This functionality is present natively in Nautobot as of version 2.2.0.
-- **Software on InventoryItem** - links Software version to Inventory Item - deprecated in 3.0, will be removed in 4.0. This functionality is present natively in Nautobot as of version 2.2.0.
 - **Contract to dcim.Device** - links contract to Device
 - **Contract to dcim.InventoryItem** - links contract to Inventory Item
 - **Software to CVE** - links Software to CVE
+
+Installations upgraded from earlier versions may also have the deprecated **Software on Device** and **Software on InventoryItem** relationships. The app hides them, the migration job moves their data to Nautobot's core software fields, and they will be removed in 5.0.
 
 This app provides the following jobs:
 
