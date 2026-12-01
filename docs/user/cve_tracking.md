@@ -110,15 +110,21 @@ The NTC Nautobot Device Lifecycle Management app now supports automated CVE disc
     The Job sets the CVE's CVSS Base Score and Severity from one score in the CVE's NIST record, and stores that score's vector string in the CVSS Vector field. A NIST record can hold several scores for each CVSS version: NIST's own score (`Primary`) and scores from other sources such as the vendor (`Secondary`).
 
 !!! warning "Run the Job with Force CVE Updates after upgrading"
-    After upgrading to v4.3.0, run the Job once with **Force CVE Updates** checked. The Job only updates an existing CVE when its Modified Date in NIST differs from the CVE's Last Modified Date, so without a forced run existing CVEs keep their previous CVSS Base Score, Severity, CVSSv2 Score and CVSSv3 Score, and their CVSS Vector stays empty, until NIST modifies the CVE record. A forced run updates every CVE that NIST returns for your Software Versions, regardless of its Last Modified Date. See the [upgrade guide](../admin/upgrade_to_v4.3.0.md#migrating-to-dlm-app-version-430).
+    After upgrading to v4.3.0, run the Job once with **Force CVE Updates** checked. The Job only updates an existing CVE when its Modified Date in NIST differs from the CVE's Last Modified Date, so without a forced run existing CVEs keep their previous CVSS Base Score, Severity, CVSSv2 Score and CVSSv3 Score, and their CVSS Vector stays empty, until NIST modifies the CVE record. A forced run updates every CVE that NIST returns for your Software Versions, regardless of its Last Modified Date. See the [upgrade guide](../admin/upgrade.md#migrating-to-dlm-app-version-430).
 
 ### CVSS Score Priorities and Logic
 
-- **Which score is used**: NIST's own score for the highest CVSS version that NIST has scored. The Job reads every CVSS metric entry in the record (`cvssMetricV2`, `cvssMetricV30`, `cvssMetricV31`, `cvssMetricV40`) to find that version.
+The `CVSS_SCORE_SOURCE` setting selects the score. Set it in the Admin UI under **Configuration > Config**, in the Nautobot Device Lifecycle Management section, or in `PLUGINS_CONFIG`, which takes precedence. After changing it, run the Job with **Force CVE Updates** to update existing CVEs.
 
-- **When NIST has not scored the CVE** (for example, while the CVE is awaiting NIST analysis): the Job uses the first score listed for the highest CVSS version, which is usually the vendor's. When the Job creates or updates the CVE, it logs `CVSS score provided by <source> for <CVE>` as an info message under CVE Creation or CVE Updates.
+| Value | Score used | If that source has no score |
+|---|---|---|
+| `nist` (default) | NIST's own score for the highest CVSS version NIST has scored | The first score of the highest CVSS version, usually the vendor's |
+| `vendor` | The first non-NIST score for the highest CVSS version that another source has scored, usually the vendor's | NIST's own score for the highest CVSS version |
+| `highest_version` | The highest score for the highest CVSS version, NIST's own on a tie | Not applicable |
 
-- **When NIST provides a CVSS metric without a base score**: the CVSS Base Score is left empty, and the Job logs the warning `NIST did not provide a CVSS base score for <CVE>; the CVSS Base Score is empty.` when it creates or updates the CVE.
+- **When the configured source has no score**: the Job logs `CVSS score provided by <source> for <CVE>` as an info message under CVE Creation or CVE Updates when it creates or updates the CVE.
+
+- **When NVD provides a CVSS metric without a base score**: the CVSS Base Score is left empty, and the Job logs the warning `NVD did not provide a CVSS base score for <CVE>; the CVSS Base Score is empty.` when it creates or updates the CVE.
 
 - **Severity**: For v3.0 and later, the chosen score's `baseSeverity`. For v2, it is always derived from the base score (Low: 0.0-3.9, Medium: 4.0-6.9, High: 7.0-10.0).
 
@@ -131,8 +137,12 @@ An External Integration must be created and configured in order to use the NIST 
     - ``api_call_delay``: A delay between API calls in seconds (default: 6).  NIST Recommends a minimum value of 6 to prevent overloading resources.
     - ``retries``: Controls how the job handles transient failures from the NIST API. There are two retry layers:
         - HTTP status retries at the session layer (502/503/504).
-        - Transport-level failures at the job layer — `requests.exceptions.ConnectionError`, `ChunkedEncodingError` (e.g., HTTP/2 stream resets such as `Stream X was reset by remote peer`), and `Timeout`. On a transport-level failure the job closes the existing NIST session, re-initializes a fresh one via `nist_session_init`, sleeps `backoff * attempt` seconds, and retries the same URL up to `max_attempts` times before re-raising. HTTP errors and JSON decode errors are not retried at the job layer and propagate immediately.
-        - ``max_attempts``: The maximum number of attempts (default: 3). Used by both layers above.
+        - Transport-level failures at the job layer — any `requests.exceptions.RequestException` (e.g., `ConnectionError`, `ChunkedEncodingError` from HTTP/2 stream resets such as `Stream X was reset by remote peer`, and `Timeout`). On such a failure the job closes the existing NIST session, re-initializes a fresh one via `nist_session_init`, sleeps `backoff * attempt` seconds, and retries the same URL up to `max_attempts` times before re-raising. The following errors are **not** retried at the job layer. The job logs them and raises them immediately, because retrying would fail the same way:
+            - `HTTPError` responses (4xx/5xx).
+            - `RetryError`, raised when the session layer has used up its retries for a 502/503/504 response. The session layer has already retried these, so the job does not repeat them.
+            - Invalid JSON in the response body.
+            - Malformed request or configuration errors: `MissingSchema`, `InvalidSchema`, `InvalidURL`, `InvalidHeader`, `InvalidProxyURL`, `URLRequired`, and `TooManyRedirects`.
+        - ``max_attempts``: The maximum number of attempts (default: 3). Used by both layers above, but each layer counts it differently. The session layer allows up to `max_attempts` retries after the first request. The job layer makes at most `max_attempts` requests in total and treats values below 1 as 1.
         - ``backoff``: The backoff factor for the retry attempts (default: 2). At the session layer this is the urllib3 `backoff_factor`; at the job layer this is the multiplier applied as `backoff * attempt` before each rebuild-and-retry.
 - A new Secrets Group object named ``NAUTOBOT DLM NIST SECRETS GROUP`` used for access to the NIST API Key from the External Integration.
 - A new Secret object named ``NAUTOBOT DLM NIST API KEY``.  This object is created for you during setup with minimum defaults.  The Secret name must be exactly as above, but you will need to configure the Secret to properly access the NIST API Key.
@@ -204,6 +214,8 @@ If your platform is not in the above listings the entry will be skipped leaving 
 Automated discovery is used by running the ``NIST - Software CVE Search`` Job.
 
 To run this job, use the "Jobs" menu dropdown and navigate to the **CVE Tracking** section. The jobs will appear here and all you will need to do is click the play button in order to use the default External Integration[^1].  If you have configured additional Integrations, you may select the External Integration that you want to use.  **As stated previously, the name of the External Integration does not matter, but the External Integration must contain a SecretsGroup and Secret named as above**.
+
+You may also optionally select one or more **Software Versions** to limit the search to just those versions. Leaving this field empty searches all Software Versions (the previous default behavior).
 
 ![](../images/ss_lcm_cve_nist_job_light.png#only-light){ .on-glb }
 ![](../images/ss_lcm_cve_nist_job_dark.png#only-dark){ .on-glb }

@@ -1,9 +1,14 @@
+# pylint: disable=too-many-lines
 """Test Jobs."""
 
+import json
 import unittest
 from datetime import date
 from unittest import mock
 
+from constance.admin import get_values
+from constance.forms import ConstanceForm
+from constance.test import override_config
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from nautobot.apps.choices import JobResultStatusChoices
@@ -11,9 +16,16 @@ from nautobot.apps.testing import TestCase, TransactionTestCase, create_job_resu
 from nautobot.dcim.models import Platform, SoftwareVersion
 from nautobot.extras.models import Status
 from nautobot.tenancy.models import Tenant
-from requests.exceptions import ChunkedEncodingError, Timeout
+from requests.exceptions import (
+    ChunkedEncodingError,
+    HTTPError,
+    MissingSchema,
+    RequestException,
+    RetryError,
+    Timeout,
+)
 
-from nautobot_device_lifecycle_mgmt.choices import CVESeverityChoices, ReportRunTypeChoices
+from nautobot_device_lifecycle_mgmt.choices import CVESeverityChoices, CVSSScoreSourceChoices, ReportRunTypeChoices
 from nautobot_device_lifecycle_mgmt.jobs.cve_tracking import UNNAMED_CVSS_SOURCE, NistCveSyncSoftware
 from nautobot_device_lifecycle_mgmt.models import (
     CVELCM,
@@ -242,6 +254,87 @@ class NistCveSyncSoftwareForceUpdateTestCase(unittest.TestCase):
         update_cve.assert_not_called()
 
 
+class NistCveSyncSoftwareGetSoftwareVersionsTestCase(TransactionTestCase):
+    """Test NistCveSyncSoftware.get_software_versions filtering behavior."""
+
+    databases = ("default", "job_logs")
+
+    def setUp(self):
+        """Create a set of Software Versions to filter against."""
+        active_status, _ = Status.objects.get_or_create(name="Active")
+        active_status.content_types.add(ContentType.objects.get_for_model(SoftwareVersion))
+        device_platform, _ = Platform.objects.get_or_create(name="cisco_ios")
+
+        self.software_a = SoftwareVersion.objects.create(
+            platform=device_platform, version="15.2(1)T", status=active_status
+        )
+        self.software_b = SoftwareVersion.objects.create(
+            platform=device_platform, version="12.0(1)T", status=active_status
+        )
+        self.software_c = SoftwareVersion.objects.create(
+            platform=device_platform, version="17.3(1)", status=active_status
+        )
+
+    def test_none_returns_all_software_versions(self):
+        """When no Software Versions are selected, all are returned."""
+        result = NistCveSyncSoftware.get_software_versions(None)
+        self.assertIn(self.software_a, result)
+        self.assertIn(self.software_b, result)
+        self.assertIn(self.software_c, result)
+        self.assertEqual(result.count(), SoftwareVersion.objects.count())
+
+    def test_empty_returns_all_software_versions(self):
+        """An empty selection falls back to all Software Versions."""
+        result = NistCveSyncSoftware.get_software_versions([])
+        self.assertIn(self.software_a, result)
+        self.assertIn(self.software_b, result)
+        self.assertIn(self.software_c, result)
+        self.assertEqual(result.count(), SoftwareVersion.objects.count())
+
+    def test_subset_returns_only_selected_software_versions(self):
+        """A selection restricts the queryset to just those Software Versions."""
+        result = NistCveSyncSoftware.get_software_versions([self.software_a, self.software_c])
+        self.assertEqual(set(result), {self.software_a, self.software_c})
+
+
+class NistCveSyncSoftwareRunSoftwareSelectionTestCase(unittest.TestCase):
+    """Test NistCveSyncSoftware.run software-version selection wiring."""
+
+    def _build_job(self):
+        """Construct a NistCveSyncSoftware instance with a stubbed logger.
+
+        Bypasses Job.__init__ since we only exercise run() in isolation.
+        """
+        job = NistCveSyncSoftware.__new__(NistCveSyncSoftware)
+        job.logger = mock.MagicMock()
+        job.nist_api_key = None
+        job.nist_session = None
+        return job
+
+    def test_run_passes_selected_software_versions_to_get_software_versions(self):
+        """run() forwards the selected software_versions to get_software_versions and iterates the result."""
+        integration = mock.MagicMock()
+        selected = [mock.MagicMock(), mock.MagicMock()]
+
+        # get_software_versions has its own dedicated tests; stub it here to isolate the
+        # run() wiring that builds software_qs and loops over it (an empty queryset exercises
+        # the "no software" path without needing to mock the NIST HTTP calls in the loop body).
+        software_qs = mock.MagicMock()
+        software_qs.__len__.return_value = 0
+        software_qs.__iter__.return_value = iter([])
+
+        job = self._build_job()
+        job.nist_session_init = mock.MagicMock(return_value=mock.MagicMock())
+        job.get_software_versions = mock.MagicMock(return_value=software_qs)
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep"):
+            job.run(nist_integration=integration, software_versions=selected)
+
+        job.get_software_versions.assert_called_once_with(selected)
+        software_qs.__len__.assert_called_once()
+        job.nist_session.close.assert_called_once()
+
+
 class NistCveSyncSoftwareQueryApiTestCase(unittest.TestCase):
     """Test NistCveSyncSoftware.query_api retry/session-rebuild behavior."""
 
@@ -297,6 +390,53 @@ class NistCveSyncSoftwareQueryApiTestCase(unittest.TestCase):
         # session rebuilt once between the two attempts; not rebuilt after the final failure
         self.assertEqual(job.nist_session_init.call_count, 1)
 
+    def test_query_api_makes_single_attempt_when_max_attempts_below_one(self):
+        """A max_attempts below 1 still makes one request and raises its error instead of None."""
+        for max_attempts in (0, -1):
+            with self.subTest(max_attempts=max_attempts):
+                failing_session = mock.MagicMock()
+                failing_session.get.side_effect = Timeout("Read timed out.")
+
+                job = self._build_job(max_attempts=max_attempts)
+                job.nist_session = failing_session
+                job.nist_session_init = mock.MagicMock()
+
+                with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep"):
+                    with self.assertRaises(Timeout):
+                        job.query_api("https://example.com/")
+
+                failing_session.get.assert_called_once()
+                job.nist_session_init.assert_not_called()
+
+    def test_query_api_uses_default_attempts_and_backoff_when_not_configured(self):
+        """Without retries settings, query_api makes 3 attempts and sleeps backoff 2 * attempt between them."""
+        failing_session = mock.MagicMock()
+        failing_session.get.side_effect = Timeout("Read timed out.")
+
+        job = self._build_job()
+        job.integration.extra_config = {}
+        job.nist_session = failing_session
+        job.nist_session_init = mock.MagicMock(return_value=failing_session)
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep") as mock_sleep:
+            with self.assertRaises(Timeout):
+                job.query_api("https://example.com/")
+
+        self.assertEqual(failing_session.get.call_count, 3)
+        self.assertEqual([sleep_call.args[0] for sleep_call in mock_sleep.call_args_list], [2, 4])
+
+    def test_nist_session_init_uses_default_retry_settings_when_not_configured(self):
+        """Without retries settings, the session-layer Retry uses 3 attempts and a backoff factor of 2."""
+        job = self._build_job()
+        job.integration.extra_config = {}
+        job.nist_api_key = "test-key"
+
+        session = job.nist_session_init()
+
+        retries = session.get_adapter("https://example.com/").max_retries
+        self.assertEqual(retries.total, 3)
+        self.assertEqual(retries.backoff_factor, 2)
+
     def test_query_api_rebuilds_session_on_timeout(self):
         """A Timeout also triggers session rebuild and retry."""
         failing_session = mock.MagicMock()
@@ -317,6 +457,106 @@ class NistCveSyncSoftwareQueryApiTestCase(unittest.TestCase):
         self.assertEqual(result, {"vulnerabilities": [], "totalResults": 0})
         failing_session.close.assert_called_once()
         job.nist_session_init.assert_called_once()
+
+    def test_query_api_does_not_retry_on_http_error(self):
+        """An HTTPError (4xx/5xx) is logged and raised immediately without retrying or rebuilding the session."""
+        response = mock.MagicMock()
+        http_err = HTTPError("404 Client Error")
+        http_err.response = mock.MagicMock(status_code=404)
+        response.raise_for_status.side_effect = http_err
+        session = mock.MagicMock()
+        session.get.return_value = response
+
+        job = self._build_job()
+        job.nist_session = session
+        job.nist_session_init = mock.MagicMock()
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep"):
+            with self.assertRaises(HTTPError):
+                job.query_api("https://example.com/")
+
+        # No retry: the request is made exactly once and the session is neither closed nor rebuilt.
+        session.get.assert_called_once()
+        session.close.assert_not_called()
+        job.nist_session_init.assert_not_called()
+
+    def test_query_api_does_not_retry_on_non_transient_request_error(self):
+        """A malformed-request error (e.g. MissingSchema) fails fast without retrying or rebuilding the session."""
+        failing_session = mock.MagicMock()
+        failing_session.get.side_effect = MissingSchema("Invalid URL 'example.com': No scheme supplied.")
+
+        job = self._build_job()
+        job.nist_session = failing_session
+        job.nist_session_init = mock.MagicMock()
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep"):
+            with self.assertRaises(MissingSchema):
+                job.query_api("example.com/")
+
+        # No retry: request made exactly once, session neither closed nor rebuilt.
+        failing_session.get.assert_called_once()
+        failing_session.close.assert_not_called()
+        job.nist_session_init.assert_not_called()
+
+    def test_query_api_rebuilds_session_on_generic_request_exception(self):
+        """Any RequestException (not just the enumerated transport errors) triggers the retry path."""
+        failing_session = mock.MagicMock()
+        failing_session.get.side_effect = RequestException("Some other requests failure.")
+
+        success_response = mock.MagicMock()
+        success_response.json.return_value = {"vulnerabilities": [], "totalResults": 0}
+        rebuilt_session = mock.MagicMock()
+        rebuilt_session.get.return_value = success_response
+
+        job = self._build_job()
+        job.nist_session = failing_session
+        job.nist_session_init = mock.MagicMock(return_value=rebuilt_session)
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep"):
+            result = job.query_api("https://example.com/")
+
+        self.assertEqual(result, {"vulnerabilities": [], "totalResults": 0})
+        failing_session.close.assert_called_once()
+        job.nist_session_init.assert_called_once()
+
+    def test_query_api_does_not_retry_on_exhausted_session_status_retries(self):
+        """A RetryError from the session layer's 502/503/504 retries is raised without retrying at the job layer."""
+        failing_session = mock.MagicMock()
+        failing_session.get.side_effect = RetryError("Max retries exceeded (too many 503 error responses).")
+
+        job = self._build_job()
+        job.nist_session = failing_session
+        job.nist_session_init = mock.MagicMock()
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep") as mock_sleep:
+            with self.assertRaises(RetryError):
+                job.query_api("https://example.com/")
+
+        failing_session.get.assert_called_once()
+        failing_session.close.assert_not_called()
+        job.nist_session_init.assert_not_called()
+        mock_sleep.assert_not_called()
+        job.logger.error.assert_called_once()
+
+    def test_query_api_does_not_retry_on_json_decode_error(self):
+        """A malformed JSON body is logged and raised immediately without retrying or rebuilding the session."""
+        response = mock.MagicMock()
+        response.json.side_effect = json.JSONDecodeError("Expecting value", "not json", 0)
+        session = mock.MagicMock()
+        session.get.return_value = response
+
+        job = self._build_job()
+        job.nist_session = session
+        job.nist_session_init = mock.MagicMock()
+
+        with mock.patch("nautobot_device_lifecycle_mgmt.jobs.cve_tracking.sleep"):
+            with self.assertRaises(json.JSONDecodeError):
+                job.query_api("https://example.com/")
+
+        # No retry: the request is made exactly once and the session is neither closed nor rebuilt.
+        session.get.assert_called_once()
+        session.close.assert_not_called()
+        job.nist_session_init.assert_not_called()
 
 
 def _cvss_metric(score, severity=None, severity_in_cvss_data=True, vector=None, entry_type=None):
@@ -368,6 +608,7 @@ class NistCveSyncSoftwarePrepCveBase(unittest.TestCase):
         """Construct a NistCveSyncSoftware instance, bypassing Job.__init__."""
         self.job = NistCveSyncSoftware.__new__(NistCveSyncSoftware)
         self.job.logger = mock.MagicMock()
+        self.job.cvss_score_source = CVSSScoreSourceChoices.NIST
 
     @staticmethod
     def _cve_json(metrics=None):
@@ -498,6 +739,69 @@ class NistCveSyncSoftwarePrepCveTestCase(NistCveSyncSoftwarePrepCveBase):
             with self.subTest(name):
                 result = self.job.prep_cve_for_dlc(self._cve_json(metrics))
                 self.assertIsNone(result["cvss_source"])
+
+    def test_cvss_score_selection_by_source(self):
+        """The vendor and highest_version sources pick their score, and name the source used on a fallback."""
+        vendor, highest_version = CVSSScoreSourceChoices.VENDOR, CVSSScoreSourceChoices.HIGHEST_VERSION
+        # Each case is (score source, NIST metrics, expected base score, expected cvss_source).
+        cases = {
+            "vendor's v3.1 over NIST's v4.0": (
+                vendor,
+                {
+                    "cvssMetricV40": _metric_entry(9.3, "Primary"),
+                    "cvssMetricV31": _metric_entry(9.8, "Primary") + _metric_entry(7.5, "Secondary"),
+                },
+                7.5,
+                None,
+            ),
+            "vendor's first non-NIST score": (
+                vendor,
+                {"cvssMetricV31": _metric_entry(6.0, "Secondary") + _metric_entry(5.5, "Secondary")},
+                6.0,
+                None,
+            ),
+            "vendor falls back to NIST's highest version": (
+                vendor,
+                {
+                    "cvssMetricV31": _metric_entry(7.5, "Primary", source="nvd@nist.gov"),
+                    "cvssMetricV2": _metric_entry(5.0, "Primary"),
+                },
+                7.5,
+                "nvd@nist.gov",
+            ),
+            "highest version from any source": (
+                highest_version,
+                {"cvssMetricV40": _metric_entry(9.3, "Secondary"), "cvssMetricV31": _metric_entry(7.5, "Primary")},
+                9.3,
+                None,
+            ),
+            "highest score within the highest version": (
+                highest_version,
+                {"cvssMetricV31": _metric_entry(6.7, "Primary") + _metric_entry(8.1, "Secondary")},
+                8.1,
+                None,
+            ),
+            "an entry without a score loses": (
+                highest_version,
+                {"cvssMetricV31": [{"type": "Secondary", "cvssData": {}}] + _metric_entry(5.0, "Primary")},
+                5.0,
+                None,
+            ),
+        }
+        for name, (score_source, metrics, score, source) in cases.items():
+            with self.subTest(name):
+                self.job.cvss_score_source = score_source
+                result = self.job.prep_cve_for_dlc(self._cve_json(metrics))
+                self.assertEqual(result["cvss_base_score"], score)
+                self.assertEqual(result["cvss_vector"], _metric_vector(score))
+                self.assertEqual(result["cvss_source"], source)
+
+    def test_highest_version_prefers_nist_on_a_tie(self):
+        self.job.cvss_score_source = CVSSScoreSourceChoices.HIGHEST_VERSION
+        metrics = _cvss_metric(7.5, vector="vendor", entry_type="Secondary")
+        metrics += _cvss_metric(7.5, vector="nist", entry_type="Primary")
+        result = self.job.prep_cve_for_dlc(self._cve_json({"cvssMetricV31": metrics}))
+        self.assertEqual(result["cvss_vector"], "nist")
 
     def test_secondary_score_without_base_score_keeps_source(self):
         """A non-NIST entry without a baseScore keeps its source and is flagged as missing a base score."""
@@ -656,7 +960,7 @@ class NistCveSyncSoftwareCvssScoreLogTestCase(NistCveSyncSoftwarePrepCveBase):
     """Test that NistCveSyncSoftware logs CVSS score details only when a CVE is created or updated."""
 
     SOURCE_MESSAGE = "CVSS score provided by %s for %s"
-    MISSING_SCORE_MESSAGE = "NIST did not provide a CVSS base score for %s; the CVSS Base Score is empty."
+    MISSING_SCORE_MESSAGE = "NVD did not provide a CVSS base score for %s; the CVSS Base Score is empty."
 
     def _dlc_cve(self):
         dlc_cve = mock.MagicMock(comments="")
@@ -728,6 +1032,7 @@ class NistCveSyncSoftwareCreateCveTestCase(TestCase):
         """Construct a NistCveSyncSoftware instance, bypassing Job.__init__."""
         self.job = NistCveSyncSoftware.__new__(NistCveSyncSoftware)
         self.job.logger = mock.MagicMock()
+        self.job.cvss_score_source = CVSSScoreSourceChoices.NIST
 
     def _create_cve(self, metrics):
         """Run a NIST CVE record through prep_cve_for_dlc and create_dlc_cves, and return the saved CVE."""
@@ -780,7 +1085,7 @@ class NistCveSyncSoftwareCreateCveTestCase(TestCase):
 
 
 class NistCveSyncSoftwareRunTestCase(TestCase):
-    """Test NistCveSyncSoftware.run for Software Versions that netutils cannot build NIST URLs for."""
+    """Test NistCveSyncSoftware.run and its CVSS_SCORE_SOURCE setting."""
 
     def setUp(self):
         """Create a job with a stubbed logger and NIST session."""
@@ -811,3 +1116,76 @@ class NistCveSyncSoftwareRunTestCase(TestCase):
 
         logged_platforms = {logged_call.args[1] for logged_call in self.job.logger.error.call_args_list}
         self.assertEqual(logged_platforms, {"Cisco IOS", "Junos"})
+
+    def test_run_reads_cvss_score_source(self):
+        with override_config(nautobot_device_lifecycle_mgmt__CVSS_SCORE_SOURCE=CVSSScoreSourceChoices.VENDOR):
+            self.job.run(nist_integration=mock.MagicMock())
+        self.assertEqual(self.job.cvss_score_source, CVSSScoreSourceChoices.VENDOR)
+
+    def test_cvss_score_source_is_a_drop_down(self):
+        field = ConstanceForm(initial=get_values()).fields["nautobot_device_lifecycle_mgmt__CVSS_SCORE_SOURCE"]
+        self.assertEqual(list(field.choices), list(CVSSScoreSourceChoices.CHOICES))
+
+
+class NistCveSyncSoftwareRunFilterTestCase(TestCase):
+    """Test that NistCveSyncSoftware.run searches only the Software Versions selected in the job form."""
+
+    def setUp(self):
+        """Create Software Versions on a supported platform and a job that does not call NIST."""
+        active_status, _ = Status.objects.get_or_create(name="Active")
+        active_status.content_types.add(ContentType.objects.get_for_model(SoftwareVersion))
+        platform, _ = Platform.objects.get_or_create(name="cisco_ios", defaults={"network_driver": "cisco_ios"})
+        platform.network_driver = "cisco_ios"
+        platform.save()
+        self.software_a = SoftwareVersion.objects.create(platform=platform, version="15.2(1)T", status=active_status)
+        self.software_b = SoftwareVersion.objects.create(platform=platform, version="17.3(1)", status=active_status)
+
+        self.job = NistCveSyncSoftware.__new__(NistCveSyncSoftware)
+        self.job.logger = mock.MagicMock()
+        self.job.nist_session_init = mock.MagicMock()
+        self.job.get_cve_info = mock.MagicMock(return_value={"new": {}, "existing": {}})
+        self.job.create_dlc_cves = mock.MagicMock()
+        self.job.associate_and_update_cves = mock.MagicMock()
+
+    def _run(self, software_versions):
+        """Run the job with the given selection and return the Software Versions searched, in order."""
+        integration = mock.MagicMock(remote_url="https://nvd.example.com", extra_config={"api_call_delay": 0})
+        module = "nautobot_device_lifecycle_mgmt.jobs.cve_tracking"
+        with (
+            mock.patch(f"{module}.get_nist_urls", return_value=["https://nvd.example.com/?cpeName=test"]),
+            mock.patch(f"{module}.sleep"),
+        ):
+            self.job.run(nist_integration=integration, software_versions=software_versions)
+        return [searched.args[1] for searched in self.job.get_cve_info.call_args_list]
+
+    def _logged_software_count(self):
+        """Return the Software Version count from the job's final summary log message."""
+        summary = self.job.logger.info.call_args_list[-1]
+        self.assertIn("Performed discovery on %s software version(s)", summary.args[0])
+        return summary.args[1]
+
+    def test_selected_software_versions_limit_the_search(self):
+        """Only the Software Versions in the selected QuerySet are searched and counted."""
+        searched = self._run(SoftwareVersion.objects.filter(pk=self.software_a.pk))
+
+        self.assertEqual(searched, [self.software_a])
+        self.assertEqual(self._logged_software_count(), 1)
+
+    def test_empty_selection_searches_all_software_versions(self):
+        """An empty QuerySet from the job form searches every Software Version."""
+        searched = self._run(SoftwareVersion.objects.none())
+
+        self.assertEqual(set(searched), set(SoftwareVersion.objects.all()))
+        self.assertIn(self.software_b, searched)
+        self.assertEqual(self._logged_software_count(), SoftwareVersion.objects.count())
+
+    def test_summary_log_reports_number_of_software_versions(self):
+        """The final log message reports how many Software Versions were searched and how many CVEs were created."""
+        self._run(None)
+
+        summary = self.job.logger.info.call_args_list[-1]
+        self.assertEqual(
+            summary.args,
+            ("Performed discovery on %s software version(s). Created %s CVE.", SoftwareVersion.objects.count(), 0),
+        )
+        self.assertEqual(summary.kwargs["extra"], {"grouping": "CVE Creation"})
