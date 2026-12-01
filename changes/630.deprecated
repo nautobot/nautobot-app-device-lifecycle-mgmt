@@ -1,1 +1,0 @@
-Deprecated the `cvss_v2` and `cvss_v3` fields on the CVE model, which will be removed in version 5.0. Migrate this data to a custom field.

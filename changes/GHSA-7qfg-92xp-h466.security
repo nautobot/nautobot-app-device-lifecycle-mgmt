@@ -1,1 +1,0 @@
-Fixed validated software on Device, Device Type, and Inventory Item pages, including the software validation badge, ignoring object-level permission constraints.
