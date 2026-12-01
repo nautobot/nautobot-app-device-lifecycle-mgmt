@@ -4,20 +4,25 @@ This document describes all new features and changes in the release. The format 
 
 ## Release Overview
 
-- Major features or milestones
-- Changes to compatibility with Nautobot and/or other apps, libraries etc.
-
-<!-- towncrier release notes start -->
+- Added CVSS v4.0 support to the NIST CVE Search Job. The Job now sets a CVE's CVSS Base Score and Severity from NIST's own score for the highest CVSS version that NIST has scored, and stores that score's vector in the new CVSS Vector field. Existing CVEs keep their previous values until the Job is run with the new Force CVE Updates option, as described in [Migrating to DLM App Version 4.3.0](../upgrade.md#migrating-to-dlm-app-version-430).
+- Added the `CVSS_SCORE_SOURCE` setting (default `nist`) to choose whether the NIST CVE Search Job uses NIST's score, the vendor's score or the highest score.
+- Changed `save()` on Hardware Notice, Validated Software, Contract and Vendor objects to no longer run model validation. Use `validated_save()` to save with validation.
+- Dropped support for Python 3.10. This release requires Python 3.11 or later and Nautobot 3.1.0 or later.
+- Deprecated the `cvss_v2` and `cvss_v3` fields on the CVE model. They will be removed in version 5.0.
+- Added options to limit the NIST CVE Search Job to selected Software Versions, and the Device Software Validation Report job to selected Platforms and Tenants.
+- Added an Expiring Soon badge and filter to Hardware Notices, controlled by the new `expiring_soon_days` setting (default `180`).
+- Added a Devices tab to the contract page, and contract details and an Add Contract button to the device page.
+- Fixed the count links on the report pages ignoring the report filters, and the Device Type and Part ID summary tables not loading on Nautobot 3.1 and later.
 
 ## [v4.3.0 (2026-12-01)](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/releases/tag/v4.3.0)
 
 ### Security
 
-- [#GHSA-f7jh-7qgr-2rq9](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-f7jh-7qgr-2rq9) - Fixed the software validation and hardware notice report summaries, charts, and last run dates including results outside the user's object-level permission constraints.
-- [#GHSA-j2wg-v268-vcrg](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-j2wg-v268-vcrg) - Fixed the software validation badge on Device and Inventory Item pages being shown to users without permission to view validated software.
-- [#GHSA-m2q9-6pwf-w529](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-m2q9-6pwf-w529) - Fixed hardware notices on Device, Device Type, and Inventory Item pages ignoring object-level permission constraints.
-- [#GHSA-7qfg-92xp-h466](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-7qfg-92xp-h466) - Fixed validated software on Device, Device Type, and Inventory Item pages, including the software validation badge, ignoring object-level permission constraints.
-- [#GHSA-q5gv-ggx2-83h6](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-q5gv-ggx2-83h6) - Fixed contracts on Device pages ignoring object-level permission constraints.
+- [GHSA-f7jh-7qgr-2rq9](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-f7jh-7qgr-2rq9) - Fixed the software validation and hardware notice report summaries, charts, and last run dates including results outside the user's object-level permission constraints.
+- [GHSA-j2wg-v268-vcrg](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-j2wg-v268-vcrg) - Fixed the software validation badge on Device and Inventory Item pages being shown to users without permission to view validated software.
+- [GHSA-m2q9-6pwf-w529](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-m2q9-6pwf-w529) - Fixed hardware notices on Device, Device Type, and Inventory Item pages ignoring object-level permission constraints.
+- [GHSA-7qfg-92xp-h466](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-7qfg-92xp-h466) - Fixed validated software on Device, Device Type, and Inventory Item pages, including the software validation badge, ignoring object-level permission constraints.
+- [GHSA-q5gv-ggx2-83h6](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-q5gv-ggx2-83h6) - Fixed contracts on Device pages ignoring object-level permission constraints.
 
 ### Added
 
@@ -43,6 +48,7 @@ This document describes all new features and changes in the release. The format 
 
 ### Changed
 
+- [#453](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/453) - Changed the software validation and hardware notice reports to show zero counts without a link.
 - [#457](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/457) - Changed `save()` on Hardware Notice, Validated Software, Contract and Vendor objects to no longer run model validation, which `validated_save()` already does. Use `validated_save()` to save with validation.
 - [#598](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/598) - Changed the Tenant column on the Validated Software list to link each tenant.
 - [#630](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/630) - Changed the NIST CVE Search Job to set a CVE's CVSS Base Score and Severity from NIST's own score for the highest CVSS version that NIST has scored, including CVSS v4.0. If NIST has not scored the CVE, the first score of the highest available version is used, which is usually the vendor's.
@@ -58,18 +64,15 @@ This document describes all new features and changes in the release. The format 
 ### Fixed
 
 - [#231](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/231) - Fixed report links and CSV exports returning no results for device type models or part IDs containing characters such as `+`.
-- [#231](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/231) - 
 - [#231](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/231) - Fixed the valid count link on the Inventory Item Software Validation report returning no results.
 - [#354](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/354) - Removed the Tags field from the Vendor form, as Vendors do not support tags and the selection was discarded on save.
+- [#453](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/453) - Fixed the count links on the software validation and hardware notice reports ignoring the report filters, and the Invalid summary link also listing items without software.
+- [#453](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/453) - Fixed the Device Type Summary and Inventory Item Part ID Summary tables on the report pages never loading their rows on Nautobot 3.1 and later.
 - [#502](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/502) - Fixed the Status field missing from the Vulnerability bulk edit form.
 - [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - Fixed the `tag` filter form field on the CVE and Vulnerability list views. It was named `tag` while the corresponding filterset filter is `tags`, so the field could never bind and filtering by tag was rejected with "Invalid filters were specified".
-- [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - 
 - [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - Fixed the missing `exclude_status` filter on `VulnerabilityLCMFilterSet`. The filter form offered the field but the filterset had no matching filter.
-- [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - 
 - [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - Fixed a server error when sorting the Vulnerability list view by the Name column. `VulnerabilityLCM` has no `name` field - the label comes from `__str__` - so the column is no longer orderable.
-- [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - 
 - [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - Fixed the Devices, Inventory Items and Object Tags filters on the Validated Software list view, which rejected the value selected in the UI with "Select a valid choice. <uuid> is not one of the available choices". The filters on `ValidatedSoftwareLCMFilterSet` matched on the natural key only, while the filter form submitted a primary key. All six related-object filters there are now `NaturalKeyOrPKMultipleChoiceFilter` and accept either a primary key or a natural key. Filters whose target has a non-unique natural key (`devices`, `inventory_items`, `device_types`) use `prefers_id=True`, so the UI submits primary keys while the natural key still works as a query parameter.
-- [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - 
 - [#565](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/565) - Fixed the Status filter on the Contract list view. `ContractLCMFilterSet` was missing `StatusModelFilterSetMixin`, so the auto-generated filter matched on primary key while the filter form submitted the status name.
 - [#605](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/605) - Fixed the `NIST - Software CVE Search` job to retry any transient `requests` failure instead of only a fixed list of transport errors. HTTP errors, invalid JSON responses, and malformed request or configuration errors (such as `MissingSchema`, `InvalidURL`, and `TooManyRedirects`) are not retried.
 - [#605](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/605) - Fixed the `NIST - Software CVE Search` job to stop retrying 502/503/504 responses at the job layer after the session layer has used up its retries for them.
@@ -93,6 +96,7 @@ This document describes all new features and changes in the release. The format 
 ### Housekeeping
 
 - [#636](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/636) - Added tests that catch regressions in the Contract `status` and Vulnerability `exclude_status` filters.
-- [#653](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/653) - Updating CODEOWNERS
+- [#653](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/653) - Updated CODEOWNERS.
 - [#654](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/654) - Moved the test data generator to the `generate_nautobot_device_lifecycle_mgmt_test_data` command, so that `invoke generate-test-data` runs it.
 - [#654](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/654) - Fixed the test data generator creating objects that fail model validation.
+
