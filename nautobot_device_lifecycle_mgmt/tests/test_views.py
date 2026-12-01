@@ -373,6 +373,29 @@ class ReportCountLinkTest(TestCase):
         self.assert_links_keep_location(device_type_links, ({"device_type": ["6509-E"], "supported": ["False"]},))
 
 
+class ReportTableLoadingTest(TestCase):
+    """Test that the report pages load their table through HTMX, as Nautobot's list views do."""
+
+    def test_report_pages_load_their_table_through_htmx(self):
+        self.user.is_superuser = True
+        self.user.save()
+        for view_name in (
+            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_device_report_list",
+            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_inventoryitem_report_list",
+            "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list",
+        ):
+            with self.subTest(view_name=view_name):
+                url = reverse(view_name)
+                page = self.client.get(url).content.decode()
+                loader = re.search(r'<div id="object_table_wrapper"([^>]*)>', page)
+                self.assertIsNotNone(loader, "The page has no HTMX loader for its table.")
+                for attribute in ('hx-get=""', 'hx-select="#object_table"', 'hx-trigger="load"'):
+                    self.assertIn(attribute, loader.group(1))
+
+                table = self.client.get(url, headers={"HX-Request": "true"}).content.decode()
+                self.assertIn('id="object_table"', table)
+
+
 class CVELCMViewTest(ViewTestCases.PrimaryObjectViewTestCase):
     """Test the CVELCM views."""
 

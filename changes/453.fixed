@@ -1,1 +1,2 @@
 Fixed the count links on the software validation and hardware notice reports ignoring the report filters, and the Invalid summary link also listing items without software.
+Fixed the Device Type Summary and Inventory Item Part ID Summary tables on the report pages never loading their rows on Nautobot 3.1 and later.

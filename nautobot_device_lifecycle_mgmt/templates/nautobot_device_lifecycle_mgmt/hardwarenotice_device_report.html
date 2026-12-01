@@ -82,7 +82,15 @@
             </table>
             <h3 class="text-center m-2 p-3">Device Type Summary</h3>
             <div class="col-md-12">
-                {% include table_template|default:"panel_table.html" %}
+                <div id="object_table_wrapper"
+                     hx-get=""
+                     hx-params="*"
+                     hx-select="#object_table"
+                     hx-select-oob="#paginator"
+                     hx-trigger="load"
+                >
+                    {% include table_template|default:"panel_table.html" with table_id="object_table" %}
+                </div>
                 {% include "inc/paginator.html" with paginator=table.paginator page=table.page %}
                 <div class="clearfix"></div>
             </div>
