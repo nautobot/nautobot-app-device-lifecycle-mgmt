@@ -3,6 +3,7 @@
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import date, datetime
 from time import sleep
 
@@ -10,7 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db.utils import IntegrityError
 from nautobot.apps.config import get_app_settings_or_config
 from nautobot.apps.exceptions import SecretError
-from nautobot.apps.jobs import BooleanVar, Job, ObjectVar, StringVar
+from nautobot.apps.jobs import BooleanVar, Job, MultiObjectVar, ObjectVar, StringVar
 from nautobot.dcim.models import Device, InventoryItem
 from nautobot.dcim.models.devices import SoftwareVersion
 from nautobot.extras.models import ExternalIntegration
@@ -18,8 +19,18 @@ from netutils.lib_mapper import NIST_LIB_MAPPER_REVERSE
 from netutils.nist import get_nist_urls
 from requests import Session
 from requests.adapters import HTTPAdapter
-from requests.exceptions import ChunkedEncodingError, HTTPError, Timeout
-from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import (
+    HTTPError,
+    InvalidHeader,
+    InvalidProxyURL,
+    InvalidSchema,
+    InvalidURL,
+    MissingSchema,
+    RequestException,
+    RetryError,
+    TooManyRedirects,
+    URLRequired,
+)
 from urllib3.util import Retry
 
 from nautobot_device_lifecycle_mgmt.choices import CVESeverityChoices, CVSSScoreSourceChoices
@@ -30,6 +41,24 @@ from nautobot_device_lifecycle_mgmt.utils import standardize_cvss_severity
 UNNAMED_CVSS_SOURCE = "an unnamed source"
 
 name = "CVE Tracking"  # pylint: disable=invalid-name
+
+# Defaults for the NIST External Integration "retries" settings. NIST rate-limits its API strictly,
+# so the default backoff leaves at least 2 seconds between retries.
+DEFAULT_RETRY_MAX_ATTEMPTS = 3
+DEFAULT_RETRY_BACKOFF = 2
+
+# RequestException subclasses that signal a malformed request or config error rather than a
+# transient transport failure. Retrying these only burns backoff delays before failing the same way,
+# so query_api fails fast on them instead of rebuilding the session.
+NON_TRANSIENT_REQUEST_ERRORS = (
+    MissingSchema,
+    InvalidSchema,
+    InvalidURL,
+    InvalidHeader,
+    InvalidProxyURL,
+    URLRequired,
+    TooManyRedirects,
+)
 
 
 def _is_nist_score(entry: dict) -> bool:
@@ -102,10 +131,17 @@ class NistCveSyncSoftware(Job):
         required=True,
         default=lambda: ExternalIntegration.objects.get(name="NAUTOBOT DLM NIST EXTERNAL INTEGRATION"),
     )
+
     force_cve_updates = BooleanVar(
         default=False,
         label="Force CVE Updates",
         description="Forces update of all CVE objects from NIST records.",
+    )
+
+    software_versions = MultiObjectVar(
+        model=SoftwareVersion,
+        description="Select the Software Versions to search. Leave empty to search all Software Versions.",
+        required=False,
     )
 
     class Meta:  # pylint: disable=too-few-public-methods
@@ -124,8 +160,8 @@ class NistCveSyncSoftware(Job):
     def nist_session_init(self):
         """Initialize the NIST session."""
         retries = Retry(
-            total=self.integration.extra_config.get("retries", {}).get("max_attempts", 3),
-            backoff_factor=self.integration.extra_config.get("retries", {}).get("backoff", 1),
+            total=self.integration.extra_config.get("retries", {}).get("max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),
+            backoff_factor=self.integration.extra_config.get("retries", {}).get("backoff", DEFAULT_RETRY_BACKOFF),
             status_forcelist=[502, 503, 504],
             allowed_methods=["GET"],
         )
@@ -134,7 +170,7 @@ class NistCveSyncSoftware(Job):
         session.headers.update({"apiKey": self.nist_api_key})
         return session
 
-    def run(self, *args, **kwargs: dict):  # pylint: disable=too-many-locals
+    def run(self, *args, **kwargs: dict):  # pylint: disable=too-many-locals,too-many-statements
         """Check all software in DLC against NIST database and associate registered CVEs.
 
         Args:
@@ -166,7 +202,12 @@ class NistCveSyncSoftware(Job):
 
         self.nist_session = self.nist_session_init()
 
-        for software in SoftwareVersion.objects.all():
+        software_qs = self.get_software_versions(kwargs.get("software_versions"))
+        # len() evaluates and caches the queryset so the loop below reuses those rows;
+        # .count() would issue a separate COUNT(*) and leave the loop to re-query.
+        software_count = len(software_qs)
+
+        for software in software_qs:
             platform = software.platform.network_driver.lower()
             version = software.version.replace(" ", "")
 
@@ -228,7 +269,10 @@ class NistCveSyncSoftware(Job):
         self.nist_session.close()
 
         self.logger.info(
-            "Performed discovery on all software. Created %s CVE.", cve_counter, extra={"grouping": "CVE Creation"}
+            "Performed discovery on %s software version(s). Created %s CVE.",
+            software_count,
+            cve_counter,
+            extra={"grouping": "CVE Creation"},
         )
 
     def associate_and_update_cves(
@@ -270,6 +314,22 @@ class NistCveSyncSoftware(Job):
             if nist_modified or (force_cve_updates and software_cve not in synced_cves):
                 self.update_cve(matching_dlc_cve, cve_info)
                 synced_cves.add(software_cve)
+
+    @staticmethod
+    def get_software_versions(software_versions: Iterable[SoftwareVersion] | None = None) -> Iterable[SoftwareVersion]:
+        """Return the Software Versions to search for CVEs.
+
+        Args:
+            software_versions (Iterable[SoftwareVersion] | None): The Software Versions selected in the job form.
+                The job form passes a QuerySet.
+
+        Returns:
+            Iterable[SoftwareVersion]: The selected Software Versions, returned unchanged. If none are
+            selected, a QuerySet of all Software Versions.
+        """
+        if software_versions:
+            return software_versions
+        return SoftwareVersion.objects.all()
 
     def create_dlc_cves(self, cpe_cves: dict, software: SoftwareVersion) -> None:
         """Create CVE entries in the DLC database.
@@ -374,8 +434,8 @@ class NistCveSyncSoftware(Job):
             dict: Dictionary of returned results if successful.
         """
         retries_cfg = self.integration.extra_config.get("retries", {})
-        max_attempts = retries_cfg.get("max_attempts", 3)
-        backoff = retries_cfg.get("backoff", 1)
+        max_attempts = max(1, retries_cfg.get("max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS))
+        backoff = retries_cfg.get("backoff", DEFAULT_RETRY_BACKOFF)
 
         last_err = None
         for attempt in range(1, max_attempts + 1):
@@ -392,7 +452,24 @@ class NistCveSyncSoftware(Job):
             except json.JSONDecodeError as err:
                 self.logger.error("Invalid JSON response from NIST Service: %s", err)
                 raise
-            except (RequestsConnectionError, ChunkedEncodingError, Timeout) as err:
+            except RetryError as err:
+                # The session layer already retried the 502/503/504 responses. Retrying here would repeat
+                # that whole cycle against the rate-limited NIST API.
+                self.logger.error(
+                    "The NIST Service kept returning an error status after %s session retries. "
+                    "Try running the job again later. ERROR: %s",
+                    self.integration.extra_config.get("retries", {}).get("max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),
+                    err,
+                )
+                raise
+            except NON_TRANSIENT_REQUEST_ERRORS as err:
+                self.logger.error(
+                    "Malformed NIST request (%s); this is a configuration error and will not be retried. ERROR: %s",
+                    type(err).__name__,
+                    err,
+                )
+                raise
+            except RequestException as err:
                 last_err = err
                 if attempt < max_attempts:
                     self.logger.warning(
