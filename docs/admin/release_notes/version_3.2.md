@@ -28,6 +28,7 @@ Device Lifecycle Management App version 3.2.0 adds support for ArubaOS and PanOS
 ### Dependencies
 
 - [#668](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/668) - Dropped support for Python 3.10.
+
 ## [v3.2.5 (2026-11-12)](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/releases/tag/v3.2.5)
 
 ### Added
