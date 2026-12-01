@@ -19,16 +19,15 @@ Device Lifecycle Management App version 3.2.0 adds support for ArubaOS and PanOS
 
 ### Security
 
-- [#GHSA-f7jh-7qgr-2rq9](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-f7jh-7qgr-2rq9) - Fixed the software validation and hardware notice report summaries, charts, and last run dates including results outside the user's object-level permission constraints.
-- [#GHSA-j2wg-v268-vcrg](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-j2wg-v268-vcrg) - Fixed the software validation badge on Device and Inventory Item pages being shown to users without permission to view validated software.
-- [#GHSA-m2q9-6pwf-w529](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-m2q9-6pwf-w529) - Fixed hardware notices on Device, Device Type, and Inventory Item pages ignoring object-level permission constraints.
-- [#GHSA-7qfg-92xp-h466](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-7qfg-92xp-h466) - Fixed validated software on Device, Device Type, and Inventory Item pages, including the software validation badge, ignoring object-level permission constraints.
-- [#GHSA-q5gv-ggx2-83h6](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/GHSA-q5gv-ggx2-83h6) - Fixed contracts on Device pages ignoring object-level permission constraints.
+- [GHSA-f7jh-7qgr-2rq9](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-f7jh-7qgr-2rq9) - Fixed the software validation and hardware notice report summaries, charts, and last run dates including results outside the user's object-level permission constraints.
+- [GHSA-j2wg-v268-vcrg](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-j2wg-v268-vcrg) - Fixed the software validation badge on Device and Inventory Item pages being shown to users without permission to view validated software.
+- [GHSA-m2q9-6pwf-w529](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-m2q9-6pwf-w529) - Fixed hardware notices on Device, Device Type, and Inventory Item pages ignoring object-level permission constraints.
+- [GHSA-7qfg-92xp-h466](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-7qfg-92xp-h466) - Fixed validated software on Device, Device Type, and Inventory Item pages, including the software validation badge, ignoring object-level permission constraints.
+- [GHSA-q5gv-ggx2-83h6](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/security/advisories/GHSA-q5gv-ggx2-83h6) - Fixed contracts on Device pages ignoring object-level permission constraints.
 
 ### Dependencies
 
 - [#668](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/issues/668) - Dropped support for Python 3.10.
-
 ## [v3.2.5 (2026-11-12)](https://github.com/nautobot/nautobot-app-device-lifecycle-mgmt/releases/tag/v3.2.5)
 
 ### Added
