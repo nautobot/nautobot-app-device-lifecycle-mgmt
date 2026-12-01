@@ -44,9 +44,16 @@ sudo systemctl restart nautobot-rq-worker
 
 ### Migrating to DLM App Version 4.3.0
 
-The NIST CVE Search Job now sets a CVE's CVSS Base Score and Severity from NIST's own score for the highest CVSS version that NIST has scored, as described in [CVSS Score Priorities and Logic](../user/cve_tracking.md#cvss-score-priorities-and-logic), and records that score's vector in the new CVSS Vector field. The Job only updates an existing CVE when NIST has modified the CVE record, so existing CVEs keep their previous values and an empty CVSS Vector after upgrading.
+DLM App version 4.3.0 requires Python 3.11 or later.
 
-After upgrading and restarting the Nautobot services, run the `NIST - Software CVE Search` Job once with **Force CVE Updates** checked. This updates every CVE that NIST returns for your Software Versions from its NIST record. Later runs can leave the option unchecked.
+The NIST CVE Search Job now records each CVE's CVSS Vector and, by default, sets its CVSS Base Score and Severity from NIST's own score for the highest CVSS version that NIST has scored. The `CVSS_SCORE_SOURCE` setting can select the vendor's score or the highest score instead, as described in [CVSS Score Priorities and Logic](../user/cve_tracking.md#cvss-score-priorities-and-logic). The Job only updates an existing CVE when NIST has modified the CVE record, so existing CVEs keep their previous values and an empty CVSS Vector after upgrading.
+
+To update existing CVEs after upgrading and restarting the Nautobot services:
+
+1. If you want a score source other than NIST's own score, set `CVSS_SCORE_SOURCE` first, in the Admin UI under **Configuration > Config** or in `PLUGINS_CONFIG`.
+2. Run the `NIST - Software CVE Search` Job once with **Force CVE Updates** checked and **Software Versions** left empty, so that the Job updates every CVE that NIST returns for all of your Software Versions.
+
+Later runs can leave **Force CVE Updates** unchecked.
 
 !!! note
     A forced run makes the same NIST API calls as a normal run, but it also saves every returned CVE, so it can take longer to complete.

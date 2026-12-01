@@ -745,13 +745,13 @@ class CVELCM(PrimaryModel):
         blank=True,
         null=True,
         verbose_name="CVSSv2 Score",
-        help_text="Deprecated: will be removed in an upcoming major version. Migrate this data to a custom field.",
+        help_text="Deprecated: will be removed in version 5.0. Migrate this data to a custom field.",
     )
     cvss_v3 = models.FloatField(
         blank=True,
         null=True,
         verbose_name="CVSSv3 Score",
-        help_text="Deprecated: will be removed in an upcoming major version. Migrate this data to a custom field.",
+        help_text="Deprecated: will be removed in version 5.0. Migrate this data to a custom field.",
     )
     fix = models.CharField(max_length=255, blank=True, default="")
     comments = models.TextField(blank=True, default="")
