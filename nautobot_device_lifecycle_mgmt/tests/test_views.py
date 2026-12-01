@@ -9,18 +9,21 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from nautobot.apps.testing import TestCase, ViewTestCases
 from nautobot.dcim.models import DeviceType, Manufacturer
-from nautobot.extras.models import Status, Tag
+from nautobot.extras.models import Relationship, RelationshipAssociation, Status, Tag
 from nautobot.users.models import ObjectPermission
 
+from nautobot_device_lifecycle_mgmt.choices import ContractTypeChoices, ReportRunTypeChoices
 from nautobot_device_lifecycle_mgmt.models import (
     CVELCM,
+    ContractLCM,
     DeviceSoftwareValidationResult,
     HardwareLCM,
     InventoryItemSoftwareValidationResult,
+    ProviderLCM,
     VulnerabilityLCM,
 )
 
-from .conftest import create_cves, create_devices, create_inventory_items, create_softwares
+from .conftest import create_contracts, create_cves, create_devices, create_inventory_items, create_softwares
 
 User = get_user_model()
 
@@ -118,6 +121,21 @@ class ValidatedSoftwareDeviceReportViewTest(ViewTestCases.ListObjectsViewTestCas
             ),
             200,
         )
+
+    def test_filtered_last_run_shows_notice(self):
+        """When the latest validation run was filtered, the report says so instead of reporting no results."""
+        DeviceSoftwareValidationResult.objects.update(
+            run_type=ReportRunTypeChoices.REPORT_FILTERED_RUN,
+            last_run=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+        )
+        self.user.is_superuser = True
+        self.user.save()
+
+        response = self.client.get(reverse(self._get_base_url()))
+
+        self.assertContains(response, "The most recent validation run was limited to selected platforms")
+        self.assertNotContains(response, "No validation results found")
+        self.assertNotContains(response, "Last full run of the report")
 
     @skip("not implemented")
     def test_list_objects_unknown_filter_no_strict_filtering(self):
@@ -270,6 +288,55 @@ class CVELCMViewTest(ViewTestCases.PrimaryObjectViewTestCase):
     @skip("Not implemented")
     def test_bulk_import_objects_with_constrained_permission(self):
         pass
+
+    def test_detail_view_renders_cvss_vector_modal(self):
+        """The CVSS vector renders as a link that opens a pop-up describing each metric."""
+        cve = CVELCM.objects.first()
+        cve.cvss_vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+        cve.validated_save()
+        self.add_permissions("nautobot_device_lifecycle_mgmt.view_cvelcm")
+
+        response = self.client.get(cve.get_absolute_url())
+
+        self.assertHttpStatus(response, 200)
+        content = response.content.decode(response.charset)
+        self.assertIn('data-bs-target="#cvss_vector_modal"', content)
+        self.assertIn('id="cvss_vector_modal"', content)
+        self.assertIn("CVSS v3.1 Vector", content)
+        self.assertIn("User Interaction", content)
+        self.assertIn("Required", content)
+        self.assertIn(f"https://www.first.org/cvss/calculator/3.1#{cve.cvss_vector}", content)
+
+    def test_detail_view_escapes_html_in_cvss_vector(self):
+        """HTML entered in the CVSS vector is never rendered as markup, with or without the pop-up."""
+        payload = "<img src=x onerror=alert(1)>"
+        cases = (
+            (f"CVSS:3.1/AV:N/{payload}", True),
+            (payload, False),
+        )
+        self.add_permissions("nautobot_device_lifecycle_mgmt.view_cvelcm")
+        cve = CVELCM.objects.first()
+        for vector, has_modal in cases:
+            with self.subTest(vector=vector):
+                cve.cvss_vector = vector
+                cve.validated_save()
+
+                response = self.client.get(cve.get_absolute_url())
+
+                self.assertHttpStatus(response, 200)
+                content = response.content.decode(response.charset)
+                self.assertNotIn(payload, content)
+                self.assertEqual('id="cvss_vector_modal"' in content, has_modal)
+
+    def test_detail_view_without_cvss_vector_has_no_modal(self):
+        """A CVE without a CVSS vector does not render the pop-up."""
+        cve = CVELCM.objects.filter(cvss_vector="").first()
+        self.add_permissions("nautobot_device_lifecycle_mgmt.view_cvelcm")
+
+        response = self.client.get(cve.get_absolute_url())
+
+        self.assertHttpStatus(response, 200)
+        self.assertNotIn('id="cvss_vector_modal"', response.content.decode(response.charset))
 
 
 class VulnerabilityLCMViewTest(ViewTestCases.PrimaryObjectViewTestCase):
@@ -478,3 +545,119 @@ class HardwareNoticeBadgeTest(TestCase):
         for url in (device.get_absolute_url(), device.device_type.get_absolute_url()):
             with self.subTest(url=url):
                 self.assertContains(self.client.get(url), "Expiring Soon")
+
+
+class DeviceContractPanelTest(TestCase):
+    """Test the Contracts panel on the device page."""
+
+    user_permissions = ("dcim.view_device", "nautobot_device_lifecycle_mgmt.view_contractlcm")
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.device = create_devices()[0]
+        cls.provider = ProviderLCM(name="Panel Test Vendor")
+        cls.provider.validated_save()
+        contract = ContractLCM(
+            provider=cls.provider,
+            name="Panel Test Contract",
+            number="PANEL-0001",
+            support_level="Panel Test 24x7",
+            contract_type=ContractTypeChoices.HARDWARE,
+        )
+        contract.validated_save()
+        contract.devices.add(cls.device)
+        cls.add_contract_url = (
+            f"{reverse('plugins:nautobot_device_lifecycle_mgmt:contractlcm_add')}"
+            f"?devices={cls.device.pk}&return_url={cls.device.get_absolute_url()}"
+        )
+
+    def test_panel_shows_contract_support_details(self):
+        response = self.client.get(self.device.get_absolute_url())
+        provider_url = reverse("plugins:nautobot_device_lifecycle_mgmt:providerlcm", args=[self.provider.pk])
+        for text in (provider_url, "Panel Test Vendor", "Contract Type", "Hardware", "Panel Test 24x7", "PANEL-0001"):
+            with self.subTest(text=text):
+                self.assertContains(response, text)
+
+    def test_panel_lists_latest_end_date_first_then_name(self):
+        for name, end in (
+            ("Panel Zulu", datetime.date(2030, 12, 31)),
+            ("Panel Alpha", datetime.date(2030, 12, 31)),
+            ("Panel Later", datetime.date(2031, 12, 31)),
+        ):
+            contract = ContractLCM(
+                provider=self.provider, name=name, contract_type=ContractTypeChoices.HARDWARE, end=end
+            )
+            contract.validated_save()
+            contract.devices.add(self.device)
+        content = self.client.get(self.device.get_absolute_url()).content.decode()
+        positions = [content.index(name) for name in ("Panel Later", "Panel Alpha", "Panel Zulu")]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_add_contract_button_requires_add_permission(self):
+        self.assertNotContains(self.client.get(self.device.get_absolute_url()), self.add_contract_url)
+        self.add_permissions("nautobot_device_lifecycle_mgmt.add_contractlcm")
+        self.assertContains(self.client.get(self.device.get_absolute_url()), self.add_contract_url)
+
+    def test_add_contract_button_preselects_device(self):
+        self.add_permissions("nautobot_device_lifecycle_mgmt.add_contractlcm")
+        response = self.client.get(self.add_contract_url)
+        self.assertEqual(response.context["form"]["devices"].value(), [str(self.device.pk)])
+
+
+class ContractLCMDevicesTabTest(TestCase):
+    """Test the Devices tab on the contract detail page."""
+
+    @classmethod
+    def setUpTestData(cls):  # pylint: disable=invalid-name
+        cls.contract = create_contracts()[0]
+        inventory_items = create_inventory_items()
+        for index, inventory_item in enumerate(inventory_items):
+            inventory_item.device.serial = f"DEVICE-SERIAL-{index}"
+            inventory_item.device.validated_save()
+            inventory_item.serial = f"ITEM-SERIAL-{index}"
+            inventory_item.validated_save()
+
+        cls.contract.devices.add(inventory_items[0].device)
+        RelationshipAssociation(
+            relationship=Relationship.objects.get(key="contractlcm_to_inventoryitem"),
+            source=cls.contract,
+            destination=inventory_items[0],
+        ).validated_save()
+
+    def test_devices_tab_lists_contract_devices_and_inventory_items(self):
+        self.add_permissions(
+            "nautobot_device_lifecycle_mgmt.view_contractlcm", "dcim.view_device", "dcim.view_inventoryitem"
+        )
+        response = self.client.get(self.contract.get_absolute_url())
+
+        self.assertContains(response, 'aria-controls="devices"')
+        self.assertContains(response, "DEVICE-SERIAL-0")
+        self.assertContains(response, "ITEM-SERIAL-0")
+        for serial in ("DEVICE-SERIAL-1", "DEVICE-SERIAL-2", "ITEM-SERIAL-1", "ITEM-SERIAL-2"):
+            self.assertNotContains(response, serial)
+
+    def test_inventory_items_link_lists_contract_inventory_items(self):
+        self.add_permissions("nautobot_device_lifecycle_mgmt.view_contractlcm", "dcim.view_inventoryitem")
+        list_url = f"{reverse('dcim:inventoryitem_list')}?nautobot_device_lifecycle_mgmt_contracts={self.contract.pk}"
+        self.assertContains(self.client.get(self.contract.get_absolute_url()), f'href="{list_url}"')
+
+        response = self.client.get(list_url, headers={"HX-Request": "true"})
+
+        self.assertContains(response, "ITEM-SERIAL-0")
+        for serial in ("ITEM-SERIAL-1", "ITEM-SERIAL-2"):
+            self.assertNotContains(response, serial)
+
+
+class EmptySoftwareValidationReportTest(TestCase):
+    """Report pages render when there are no validation results to chart."""
+
+    def test_reports_render_without_results(self):
+        self.user.is_superuser = True
+        self.user.save()
+        for view_name in (
+            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_device_report_list",
+            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_inventoryitem_report_list",
+            "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list",
+        ):
+            with self.subTest(view_name=view_name):
+                self.assertHttpStatus(self.client.get(reverse(view_name)), 200)

@@ -13,6 +13,7 @@ from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, ExpressionWrapper, F, FloatField, Q
 from django.template import Context
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django_tables2 import RequestConfig
@@ -27,6 +28,7 @@ from nautobot.apps.ui import (
     ObjectsTablePanel,
     SectionChoices,
     StatsPanel,
+    Tab,
     Titles,
     ViewNameBreadcrumbItem,
 )
@@ -47,11 +49,13 @@ from nautobot.core.templatetags.helpers import (
 )
 from nautobot.core.views import generic
 from nautobot.dcim.models import Device, DeviceType, InventoryItem, SoftwareVersion
+from nautobot.dcim.tables import DeviceTable, InventoryItemTable
 from nautobot.extras.models import Role, Tag
 from nautobot.tenancy.models import Tenant
 
 from nautobot_device_lifecycle_mgmt import choices, filters, forms, helpers, models, tables
 from nautobot_device_lifecycle_mgmt.api import serializers
+from nautobot_device_lifecycle_mgmt.cvss import parse_cvss_vector
 
 PLUGIN_CFG = settings.PLUGINS_CONFIG["nautobot_device_lifecycle_mgmt"]
 
@@ -231,7 +235,48 @@ class ContractLCMUIViewSet(NautobotUIViewSet):
                 value_transforms={"cost": [intcomma]},
             ),
         ),
+        extra_tabs=(
+            Tab(
+                weight=Tab.WEIGHT_MAIN_TAB + 50,
+                tab_id="devices",
+                label="Devices",
+                panels=(
+                    ObjectsTablePanel(
+                        weight=100,
+                        section=SectionChoices.FULL_WIDTH,
+                        table_class=DeviceTable,
+                        table_filter="device_contracts",
+                        related_field_name="nautobot_device_lifecycle_mgmt_device_contracts",
+                        include_columns=["serial"],
+                        exclude_columns=["pk", "tenant", "rack", "role", "primary_ip", "actions"],
+                        add_button_route=None,
+                        show_table_config_button=False,
+                    ),
+                    ObjectsTablePanel(
+                        weight=200,
+                        section=SectionChoices.FULL_WIDTH,
+                        table_class=InventoryItemTable,
+                        table_attribute="inventory_items",
+                        related_field_name="nautobot_device_lifecycle_mgmt_contracts",
+                        exclude_columns=["pk", "label", "manufacturer", "asset_tag", "actions"],
+                        hide_hierarchy_ui=True,
+                        add_button_route=None,
+                        show_table_config_button=False,
+                    ),
+                ),
+            ),
+        ),
     )
+
+    def get_extra_context(self, request, instance=None):
+        """Attach the inventory items linked to the contract for the Devices tab."""
+        context = super().get_extra_context(request, instance)
+        if self.action == "retrieve":
+            instance.inventory_items = InventoryItem.objects.filter(
+                destination_for_associations__relationship__key="contractlcm_to_inventoryitem",
+                destination_for_associations__source_id=instance.pk,
+            )
+        return context
 
 
 class ProviderLCMUIViewSet(NautobotUIViewSet):
@@ -284,7 +329,12 @@ class CVEObjectFieldsPanel(ObjectFieldsPanel):
     """Custom fields panel for CVELCM."""
 
     def render_value(self, key, value, context):
-        """Render affected software as clickable links."""
+        """Render affected software as clickable links and the CVSS vector as an explanatory pop-up."""
+        if key == "cvss_vector":
+            cvss = parse_cvss_vector(value)
+            if cvss:
+                return render_to_string("nautobot_device_lifecycle_mgmt/inc/cvss_vector_modal.html", {"cvss": cvss})
+
         if key == "affected_softwares":
             queryset = value.all() if hasattr(value, "all") else value
 
@@ -324,6 +374,7 @@ class CVELCMUIViewSet(NautobotUIViewSet):
                     "description",
                     "severity",
                     "cvss",
+                    "cvss_vector",
                     "cvss_v2",
                     "cvss_v3",
                     "affected_softwares",
@@ -395,6 +446,9 @@ class ReportOverviewHelper(ContentTypePermissionRequiredMixin, generic.View):
             sizes.append(aggr[aggr_label])
             pie_chart_labels.append(chart_label)
             pie_chart_colors.append(color)
+
+        if not sizes:
+            return None
 
         explode = len(sizes) * (0.1,)
         fig1, ax1 = plt.subplots()
@@ -732,6 +786,12 @@ class ValidatedSoftwareDeviceReportUIViewSet(ObjectListViewMixin):  # pylint: di
             )
         except models.DeviceSoftwareValidationResult.DoesNotExist:  # pylint: disable=no-member
             report_last_run = None
+
+        latest_result = models.DeviceSoftwareValidationResult.objects.only("run_type").order_by("-last_run").first()
+        context["report_has_results"] = latest_result is not None
+        context["report_last_run_filtered"] = bool(
+            latest_result and latest_result.run_type == choices.ReportRunTypeChoices.REPORT_FILTERED_RUN
+        )
 
         device_aggr = self.get_global_aggr(request)
 

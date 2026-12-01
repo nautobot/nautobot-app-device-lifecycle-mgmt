@@ -2,7 +2,7 @@
 
 **Device Lifecycle Management App** version 3.0 now supports these core Nautobot models: SoftwareVersion, SoftwareImageFile, and Contact.
 
-These models were introduced in Nautobot 2.2.0 as functional equivalents to the now deprecated DLM models. **DLM models will be removed in version 4.2**. The table below shows the corresponding model in core that matches each DLM model.
+These models were introduced in Nautobot 2.2.0 as functional equivalents to the now deprecated DLM models. **DLM models will be removed in version 5.0**. The table below shows the corresponding model in core that matches each DLM model.
 
 | Core model | DLM model |
 | :---- | :---- |
