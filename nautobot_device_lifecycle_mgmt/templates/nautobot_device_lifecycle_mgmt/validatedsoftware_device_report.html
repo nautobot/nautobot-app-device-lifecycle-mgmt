@@ -57,24 +57,32 @@
                             </a>
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring %}">
-                                {% if device_aggr.total is not None %} {{ device_aggr.total }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.total %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring %}">{{ device_aggr.total }}</a>
+                            {% else %}
+                                {{ device_aggr.total|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring valid=True %}">
-                                {% if device_aggr.valid is not None %} {{ device_aggr.valid }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.valid %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring valid=True %}">{{ device_aggr.valid }}</a>
+                            {% else %}
+                                {{ device_aggr.valid|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring valid=False exclude_sw_missing=True %}">
-                                {% if device_aggr.invalid is not None %} {{ device_aggr.invalid }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.invalid %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring valid=False exclude_sw_missing=True %}">{{ device_aggr.invalid }}</a>
+                            {% else %}
+                                {{ device_aggr.invalid|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring sw_missing_only=True %}">
-                                {% if device_aggr.no_software is not None %} {{ device_aggr.no_software }} {% else %} -- {% endif %}
-                            </a>
+                            {% if device_aggr.no_software %}
+                                <a href="{% url 'plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list' %}{% report_link_querystring sw_missing_only=True %}">{{ device_aggr.no_software }}</a>
+                            {% else %}
+                                {{ device_aggr.no_software|default_if_none:"--" }}
+                            {% endif %}
                         </td>
                         <td>{% if device_aggr.valid_percent is not None %} {{ device_aggr.valid_percent }} % {% else %} -- {% endif %}</td>
                         <td>

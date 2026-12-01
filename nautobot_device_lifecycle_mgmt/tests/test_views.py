@@ -252,7 +252,7 @@ class ValidatedSoftwareInventoryItemReportViewTest(ViewTestCases.ListObjectsView
 
 
 class ReportCountLinkTest(TestCase):
-    """Test that the count links on the report pages keep the report filters."""
+    """Test that the count links on the report pages keep the report filters, and that zero counts have no link."""
 
     def get_report(self, view_name, status_filter):
         """Get the report filtered by location and `status_filter`, with the device type table rendered.
@@ -277,6 +277,12 @@ class ReportCountLinkTest(TestCase):
             with self.subTest(link=expected_link):
                 self.assertIn({"location": ["Location1"], **expected_link}, links)
 
+    def assert_no_zero_count_links(self, response, view_name):
+        """Assert that no link on the page to the given view shows a zero count."""
+        url = reverse(view_name)
+        zero_count_hrefs = re.findall(rf'href="{re.escape(url)}([^"]*)">\s*0\s*</a>', response.content.decode())
+        self.assertEqual(zero_count_hrefs, [])
+
     def test_device_software_report_links_keep_the_report_filters(self):
         devices = create_devices()
         software = create_softwares()[0]
@@ -294,22 +300,20 @@ class ReportCountLinkTest(TestCase):
         self.add_permissions("nautobot_device_lifecycle_mgmt.view_devicesoftwarevalidationresult")
 
         response = self.get_report(
-            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_device_report_list", {"valid": "True"}
+            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_device_report_list", {"valid": "False"}
         )
 
         self.assertHttpStatus(response, 200)
-        links = self.get_link_queries(
-            response, "plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list"
-        )
+        list_view = "plugins:nautobot_device_lifecycle_mgmt:devicesoftwarevalidationresult_list"
         self.assert_links_keep_location(
-            links,
+            self.get_link_queries(response, list_view),
             (
-                {"valid": ["True"]},
+                {"valid": ["False"]},
                 {"valid": ["False"], "exclude_sw_missing": ["True"]},
-                {"valid": ["True"], "sw_missing_only": ["True"]},
                 {"device_type": ["6509-E"], "valid": ["False"], "exclude_sw_missing": ["True"]},
             ),
         )
+        self.assert_no_zero_count_links(response, list_view)
 
     def test_inventory_item_software_report_links_keep_the_report_filters(self):
         inventory_items = create_inventory_items()
@@ -328,22 +332,20 @@ class ReportCountLinkTest(TestCase):
         self.add_permissions("nautobot_device_lifecycle_mgmt.view_inventoryitemsoftwarevalidationresult")
 
         response = self.get_report(
-            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_inventoryitem_report_list", {"valid": "True"}
+            "plugins:nautobot_device_lifecycle_mgmt:validatedsoftware_inventoryitem_report_list", {"valid": "False"}
         )
 
         self.assertHttpStatus(response, 200)
-        links = self.get_link_queries(
-            response, "plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list"
-        )
+        list_view = "plugins:nautobot_device_lifecycle_mgmt:inventoryitemsoftwarevalidationresult_list"
         self.assert_links_keep_location(
-            links,
+            self.get_link_queries(response, list_view),
             (
-                {"valid": ["True"]},
+                {"valid": ["False"]},
                 {"valid": ["False"], "exclude_sw_missing": ["True"]},
-                {"valid": ["True"], "sw_missing_only": ["True"]},
-                {"part_id": ["VS-S2T-10G"], "valid": ["False"], "exclude_sw_missing": ["True"]},
+                {"part_id": ["QSFP-100G-SR4-S"], "valid": ["False"], "exclude_sw_missing": ["True"]},
             ),
         )
+        self.assert_no_zero_count_links(response, list_view)
 
     def test_hardware_notice_report_links_keep_the_report_filters(self):
         devices = create_devices()
@@ -359,18 +361,18 @@ class ReportCountLinkTest(TestCase):
         self.add_permissions("nautobot_device_lifecycle_mgmt.view_devicehardwarenoticeresult")
 
         response = self.get_report(
-            "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list", {"supported": "True"}
+            "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list", {"supported": "False"}
         )
 
         self.assertHttpStatus(response, 200)
-        summary_links = self.get_link_queries(
-            response, "plugins:nautobot_device_lifecycle_mgmt:devicehardwarenoticeresult_list"
+        list_view = "plugins:nautobot_device_lifecycle_mgmt:devicehardwarenoticeresult_list"
+        report_view = "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list"
+        self.assert_links_keep_location(self.get_link_queries(response, list_view), ({"supported": ["False"]},))
+        self.assert_links_keep_location(
+            self.get_link_queries(response, report_view), ({"device_type": ["6509-E"], "supported": ["False"]},)
         )
-        self.assert_links_keep_location(summary_links, ({"supported": ["True"]}, {"supported": ["False"]}))
-        device_type_links = self.get_link_queries(
-            response, "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list"
-        )
-        self.assert_links_keep_location(device_type_links, ({"device_type": ["6509-E"], "supported": ["False"]},))
+        self.assert_no_zero_count_links(response, list_view)
+        self.assert_no_zero_count_links(response, report_view)
 
 
 class ReportTableLoadingTest(TestCase):

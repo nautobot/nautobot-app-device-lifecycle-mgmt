@@ -44,6 +44,20 @@ class ReportButtonsColumn(tables.TemplateColumn):
     }
 
 
+class ReportCountColumn(tables.TemplateColumn):
+    """Column that shows a report count as a link from `template_code`, or without a link when the count is zero.
+
+    A zero count has nothing to open, and when the report filters contradict the link's own filter, such as a report
+    filtered on valid items and the link to invalid ones, the link would open items the count doesn't include.
+    """
+
+    def render(self, record, table, value, bound_column, **kwargs):
+        """Render the count without a link when it is zero."""
+        if not value:
+            return value
+        return super().render(record, table, value, bound_column, **kwargs)
+
+
 class HardwareLCMTable(BaseTable):
     """Table for list view."""
 
@@ -188,19 +202,19 @@ class DeviceHardwareNoticeResultTable(BaseTable):
         orderable=True,
         accessor="device__device_type__model",
     )
-    total = tables.TemplateColumn(
+    total = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="{% url "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list" %}'
         '{% report_link_querystring device_type=record.device__device_type__model %}">{{ record.total }}</a>'
     )
-    valid = tables.TemplateColumn(
+    valid = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="{% url "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list" %}'
         '{% report_link_querystring device_type=record.device__device_type__model supported=True %}">'
         "{{ record.valid }}</a>",
         verbose_name="Supported",
     )
-    invalid = tables.TemplateColumn(
+    invalid = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="{% url "plugins:nautobot_device_lifecycle_mgmt:hardwarenotice_device_report_list" %}'
         '{% report_link_querystring device_type=record.device__device_type__model supported=False %}">'
@@ -263,24 +277,24 @@ class DeviceSoftwareValidationResultTable(BaseTable):
         orderable=True,
         accessor="device__device_type__model",
     )
-    total = tables.TemplateColumn(
+    total = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/device-validated-software-result/'
         '{% report_link_querystring device_type=record.device__device_type__model %}">{{ record.total }}</a>'
     )
-    valid = tables.TemplateColumn(
+    valid = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/device-validated-software-result/'
         "{% report_link_querystring device_type=record.device__device_type__model valid=True exclude_sw_missing=True %}"
         '">{{ record.valid }}</a>'
     )
-    invalid = tables.TemplateColumn(
+    invalid = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/device-validated-software-result/'
         "{% report_link_querystring device_type=record.device__device_type__model valid=False exclude_sw_missing=True %}"
         '">{{ record.invalid }}</a>'
     )
-    no_software = tables.TemplateColumn(
+    no_software = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/device-validated-software-result/'
         '{% report_link_querystring device_type=record.device__device_type__model sw_missing_only=True %}">'
@@ -369,24 +383,24 @@ class InventoryItemSoftwareValidationResultTable(BaseTable):
         accessor="inventory_item__device__pk",
         verbose_name="Device",
     )
-    total = tables.TemplateColumn(
+    total = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/inventory-item-validated-software-result/'
         '{% report_link_querystring part_id=record.inventory_item__part_id %}">{{ record.total }}</a>'
     )
-    valid = tables.TemplateColumn(
+    valid = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/inventory-item-validated-software-result/'
         "{% report_link_querystring part_id=record.inventory_item__part_id valid=True exclude_sw_missing=True %}"
         '">{{ record.valid }}</a>'
     )
-    invalid = tables.TemplateColumn(
+    invalid = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/inventory-item-validated-software-result/'
         "{% report_link_querystring part_id=record.inventory_item__part_id valid=False exclude_sw_missing=True %}"
         '">{{ record.invalid }}</a>'
     )
-    no_software = tables.TemplateColumn(
+    no_software = ReportCountColumn(
         template_code="{% load lifecycle_report_links %}"
         '<a href="/plugins/nautobot-device-lifecycle-mgmt/inventory-item-validated-software-result/'
         '{% report_link_querystring part_id=record.inventory_item__part_id sw_missing_only=True %}">'
