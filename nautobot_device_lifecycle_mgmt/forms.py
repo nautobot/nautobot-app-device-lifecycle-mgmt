@@ -34,6 +34,7 @@ from nautobot_device_lifecycle_mgmt.choices import (
     CurrencyChoices,
     CVESeverityChoices,
 )
+from nautobot_device_lifecycle_mgmt.cvss import parse_cvss_vector
 from nautobot_device_lifecycle_mgmt.models import (
     CVELCM,
     ContractLCM,
@@ -137,7 +138,9 @@ class HardwareLCMFilterForm(NautobotFilterForm):  # pylint: disable=too-many-anc
     model = HardwareLCM
     field_order = [
         "q",
+        "expiring_soon",
         "expired",
+        "device",
         "device_type",
         "inventory_item",
         "release_date",
@@ -148,10 +151,21 @@ class HardwareLCMFilterForm(NautobotFilterForm):  # pylint: disable=too-many-anc
         "documentation_url",
     ]
     q = forms.CharField(required=False, label="Search")
+    expiring_soon = forms.BooleanField(
+        required=False,
+        label="Support Expiring Soon",
+        widget=StaticSelect2(choices=BOOLEAN_WITH_BLANK_CHOICES),
+    )
     expired = forms.BooleanField(
         required=False,
         label="Support Expired",
         widget=StaticSelect2(choices=BOOLEAN_WITH_BLANK_CHOICES),
+    )
+
+    device = DynamicModelMultipleChoiceField(
+        queryset=Device.objects.all(),
+        to_field_name="name",
+        required=False,
     )
 
     device_type = DynamicModelMultipleChoiceField(required=False, queryset=DeviceType.objects.all())
@@ -319,6 +333,14 @@ class ValidatedSoftwareLCMFilterForm(NautobotFilterForm):
         help_text="Search for start or end date of validity.",
     )
     software = DynamicModelChoiceField(required=False, queryset=SoftwareVersion.objects.all())
+    # Device, InventoryItem and DeviceType have non-unique natural keys, so their filters set
+    # `prefers_id=True` and these fields submit PKs. The remaining fields target models with a
+    # unique `name` and submit that instead.
+    platform = DynamicModelMultipleChoiceField(
+        queryset=Platform.objects.all(),
+        to_field_name="name",
+        required=False,
+    )
     devices = DynamicModelMultipleChoiceField(
         queryset=Device.objects.all(),
         required=False,
@@ -330,7 +352,6 @@ class ValidatedSoftwareLCMFilterForm(NautobotFilterForm):
     )
     device_types = DynamicModelMultipleChoiceField(
         queryset=DeviceType.objects.all(),
-        to_field_name="model",
         required=False,
     )
     device_roles = DynamicModelMultipleChoiceField(
@@ -345,6 +366,7 @@ class ValidatedSoftwareLCMFilterForm(NautobotFilterForm):
     )
     object_tags = DynamicModelMultipleChoiceField(
         queryset=Tag.objects.all(),
+        to_field_name="name",
         required=False,
     )
     start_before = forms.DateField(label="Valid Since Date Before", required=False, widget=DatePicker())
@@ -357,6 +379,7 @@ class ValidatedSoftwareLCMFilterForm(NautobotFilterForm):
         fields = [
             "q",
             "software",
+            "platform",
             "devices",
             "device_tenants",
             "device_types",
@@ -729,7 +752,6 @@ class ContractLCMFilterForm(NautobotFilterForm, StatusModelFilterFormMixin):
 class ProviderLCMForm(NautobotModelForm):
     """Device Lifecycle Contract Providers creation/edit form."""
 
-    tags = DynamicModelMultipleChoiceField(queryset=Tag.objects.all(), required=False)
     country = forms.ChoiceField(
         required=False,
         choices=add_blank_choice(CountryCodes.CHOICES),
@@ -818,6 +840,7 @@ class CVELCMForm(NautobotModelForm):
             "description",
             "severity",
             "cvss",
+            "cvss_vector",
             "cvss_v2",
             "cvss_v3",
             "fix",
@@ -830,6 +853,34 @@ class CVELCMForm(NautobotModelForm):
             "published_date": DatePicker(),
             "last_modified_date": DatePicker(),
         }
+
+    def clean_cvss_vector(self):
+        """Validate the CVSS vector and return it in standard form.
+
+        Returns:
+            str: The vector rebuilt by `parse_cvss_vector`, or an empty string if no vector was entered.
+
+        Raises:
+            ValidationError: If the vector uses an unsupported CVSS version, or has a segment that is malformed
+                or names a metric the CVSS version does not define.
+        """
+        vector = (self.cleaned_data.get("cvss_vector") or "").strip()
+        if not vector:
+            return ""
+
+        parsed = parse_cvss_vector(vector)
+        if parsed is None:
+            raise forms.ValidationError(
+                "Enter a CVSS vector string, for example CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H. "
+                "CVSS v3.0, v3.1 and v4.0 vectors start with CVSS:<version>/; CVSS v2 vectors have no prefix."
+            )
+
+        if parsed["invalid_segments"]:
+            raise forms.ValidationError(
+                f"These segments are not valid CVSS {parsed['version']} metrics: "
+                f"{', '.join(parsed['invalid_segments'])}."
+            )
+        return parsed["vector"]
 
 
 class CVELCMBulkEditForm(TagsBulkEditFormMixin, NautobotBulkEditForm, CustomFieldModelBulkEditFormMixin):
@@ -898,7 +949,7 @@ class CVELCMFilterForm(NautobotFilterForm):
         query_params={"content_types": model._meta.label_lower},  # pylint: disable=protected-access, no-member
         to_field_name="name",
     )
-    tag = TagFilterField(model)
+    tags = TagFilterField(model)
 
     class Meta:
         """Meta attributes."""
@@ -919,6 +970,11 @@ class CVELCMFilterForm(NautobotFilterForm):
 class VulnerabilityLCMForm(NautobotModelForm):
     """Vulnerability Lifecycle Management creation/edit form."""
 
+    cve = DynamicModelChoiceField(queryset=CVELCM.objects.all(), required=False, label="CVE")
+    software = DynamicModelChoiceField(queryset=SoftwareVersion.objects.all(), required=False)
+    device = DynamicModelChoiceField(queryset=Device.objects.all(), required=False)
+    inventory_item = DynamicModelChoiceField(queryset=InventoryItem.objects.all(), required=False)
+
     class Meta:
         """Meta attributes for the VulnerabilityLCMForm class."""
 
@@ -936,7 +992,9 @@ class VulnerabilityLCMForm(NautobotModelForm):
         ]
 
 
-class VulnerabilityLCMBulkEditForm(TagsBulkEditFormMixin, NautobotBulkEditForm, CustomFieldModelBulkEditFormMixin):
+class VulnerabilityLCMBulkEditForm(
+    TagsBulkEditFormMixin, StatusModelBulkEditFormMixin, NautobotBulkEditForm, CustomFieldModelBulkEditFormMixin
+):
     """Vulnerability Lifecycle Management bulk edit form."""
 
     pk = forms.ModelMultipleChoiceField(queryset=VulnerabilityLCM.objects.all(), widget=forms.MultipleHiddenInput)
@@ -978,7 +1036,7 @@ class VulnerabilityLCMFilterForm(NautobotFilterForm):
         query_params={"content_types": model._meta.label_lower},  # pylint: disable=protected-access, no-member
         to_field_name="name",
     )
-    tag = TagFilterField(model)
+    tags = TagFilterField(model)
 
     class Meta:
         """Meta attributes."""

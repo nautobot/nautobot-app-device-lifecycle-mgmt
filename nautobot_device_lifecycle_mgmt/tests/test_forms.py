@@ -4,6 +4,7 @@ from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
+from nautobot.apps.forms import DynamicModelChoiceField
 from nautobot.dcim.models import (
     Device,
     DeviceType,
@@ -25,6 +26,7 @@ from nautobot_device_lifecycle_mgmt.forms import (
     HardwareLCMBulkEditForm,
     HardwareLCMForm,
     ProviderLCM,
+    ProviderLCMForm,
     ValidatedSoftwareLCMBulkEditForm,
     ValidatedSoftwareLCMForm,
     VulnerabilityLCMBulkEditForm,
@@ -37,6 +39,7 @@ from nautobot_device_lifecycle_mgmt.models import (
     ValidatedSoftwareLCM,
     VulnerabilityLCM,
 )
+from nautobot_device_lifecycle_mgmt.tests.conftest import create_cves, create_inventory_items, create_softwares
 
 
 class HardwareLCMFormTest(TestCase):
@@ -393,6 +396,7 @@ class CVELCMFormTest(TestCase):
                 "description": "Thanos",
                 "severity": "High",
                 "cvss": 6.8,
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
                 "cvss_v2": 6.9,
                 "cvss_v3": 6.7,
                 "fix": "Avengers",
@@ -401,6 +405,63 @@ class CVELCMFormTest(TestCase):
         )
         self.assertTrue(form.is_valid())
         self.assertTrue(form.save())
+
+    def _form_with_vector(self, cvss_vector):
+        return CVELCMForm(
+            data={
+                "name": "CVE-2021-34699",
+                "published_date": "2021-09-23",
+                "link": "https://www.cvedetails.com/cve/CVE-2021-34699/",
+                "cvss_vector": cvss_vector,
+            }
+        )
+
+    def test_cvss_vector_valid_versions(self):
+        for vector in (
+            "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+            "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:P/RL:O/RC:C",
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        ):
+            with self.subTest(vector=vector):
+                form = self._form_with_vector(vector)
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertEqual(form.cleaned_data["cvss_vector"], vector)
+
+    def test_cvss_vector_blank_is_allowed(self):
+        form = self._form_with_vector("   ")
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["cvss_vector"], "")
+
+    def test_cvss_vector_is_normalized(self):
+        form = self._form_with_vector(" (AV:N / AC:L/Au:N//C:P/I:P/A:P) ")
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["cvss_vector"], "AV:N/AC:L/Au:N/C:P/I:P/A:P")
+
+    def test_cvss_vector_v2_prefix_is_removed(self):
+        form = self._form_with_vector("CVSS:2.0/AV:N/AC:L/Au:N/C:P/I:P/A:P")
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["cvss_vector"], "AV:N/AC:L/Au:N/C:P/I:P/A:P")
+
+    def test_cvss_vector_unsupported_version(self):
+        form = self._form_with_vector("CVSS:9.9/AV:N/AC:L")
+        self.assertFalse(form.is_valid())
+        self.assertIn("Enter a CVSS vector string", form.errors["cvss_vector"][0])
+
+    def test_cvss_vector_not_a_vector(self):
+        form = self._form_with_vector("not a vector")
+        self.assertFalse(form.is_valid())
+        self.assertIn("Enter a CVSS vector string", form.errors["cvss_vector"][0])
+
+    def test_cvss_vector_malformed_segment(self):
+        form = self._form_with_vector("CVSS:3.1/AV:N/AC=L/PR:N")
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors["cvss_vector"], ["These segments are not valid CVSS 3.1 metrics: AC=L."])
+
+    def test_cvss_vector_unknown_metric(self):
+        form = self._form_with_vector("CVSS:3.1/AV:N/AT:N")
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors["cvss_vector"], ["These segments are not valid CVSS 3.1 metrics: AT:N."])
 
     def test_required_fields_missing(self):
         form = CVELCMForm(data={"name": "CVE-2022-0002"})
@@ -412,6 +473,39 @@ class CVELCMFormTest(TestCase):
             },
             form.errors,
         )
+
+
+class VulnerabilityLCMFormTest(TestCase):
+    """Test the Vulnerability create/edit form."""
+
+    def test_related_object_fields_search_through_the_api(self):
+        """The related object fields search through the API instead of listing every object."""
+        form = VulnerabilityLCMForm()
+        for field_name in ("cve", "software", "device", "inventory_item"):
+            with self.subTest(field=field_name):
+                self.assertIsInstance(form.fields[field_name], DynamicModelChoiceField)
+
+    def test_cve_field_label(self):
+        self.assertEqual(VulnerabilityLCMForm().fields["cve"].label, "CVE")
+
+    def test_selected_objects_are_saved(self):
+        cve = create_cves()[0]
+        software = create_softwares()[0]
+        inventory_item = create_inventory_items()[0]
+        form = VulnerabilityLCMForm(
+            data={
+                "cve": cve.pk,
+                "software": software.pk,
+                "device": inventory_item.device.pk,
+                "inventory_item": inventory_item.pk,
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        vulnerability = form.save()
+        self.assertEqual(vulnerability.cve, cve)
+        self.assertEqual(vulnerability.software, software)
+        self.assertEqual(vulnerability.device, inventory_item.device)
+        self.assertEqual(vulnerability.inventory_item, inventory_item)
 
 
 class ContractLCMFormTest(TestCase):
@@ -523,6 +617,14 @@ class TaggableModelFormTest(TestCase):
                 # ModelFormMetaclass normalizes `fields = "__all__"` to None, which saves every model field.
                 if meta_fields is not None:
                     self.assertIn("tags", meta_fields)
+
+
+class ProviderLCMFormTest(TestCase):
+    """Test the Vendor create/edit form."""
+
+    def test_tags_field_not_offered(self):
+        """Vendors have no tags, so a tags widget would silently discard the selection on save."""
+        self.assertNotIn("tags", ProviderLCMForm().fields)
 
 
 class TaggableModelBulkEditFormTest(TestCase):

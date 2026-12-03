@@ -2,7 +2,7 @@
 {% if object.software_version %}
         <div class="card">
             <div class="card-header">
-                <strong>Software</strong> {% if obj_soft_valid %}<span class="badge bg-success">Valid{% else %}<span class="badge bg-danger">Invalid{% endif %}</span>
+                <strong>Software</strong> {% if perms.nautobot_device_lifecycle_mgmt.view_validatedsoftwarelcm %}{% if obj_soft_valid %}<span class="badge bg-success">Valid{% else %}<span class="badge bg-danger">Invalid{% endif %}</span>{% endif %}
             </div>
             <table class="table table-hover card-body attr-table">
                 <tr>

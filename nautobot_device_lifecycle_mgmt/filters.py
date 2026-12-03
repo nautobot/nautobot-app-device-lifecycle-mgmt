@@ -5,7 +5,13 @@ import datetime
 
 import django_filters
 from django.db.models import Q
-from nautobot.apps.filters import NautobotFilterSet, SearchFilter, StatusFilter, StatusModelFilterSetMixin
+from nautobot.apps.filters import (
+    NaturalKeyOrPKMultipleChoiceFilter,
+    NautobotFilterSet,
+    SearchFilter,
+    StatusFilter,
+    StatusModelFilterSetMixin,
+)
 from nautobot.dcim.models import Device, DeviceType, InventoryItem, Location, Manufacturer, Platform, SoftwareVersion
 from nautobot.extras.models import Role, Status, Tag
 from nautobot.tenancy.models import Tenant
@@ -25,6 +31,7 @@ from nautobot_device_lifecycle_mgmt.models import (
     ValidatedSoftwareLCM,
     VulnerabilityLCM,
 )
+from nautobot_device_lifecycle_mgmt.utils import expiring_soon_days
 
 
 class HardwareLCMFilterSet(NautobotFilterSet):
@@ -97,6 +104,13 @@ class HardwareLCMFilterSet(NautobotFilterSet):
         label="Inventory Part ID",
     )
 
+    device = NaturalKeyOrPKMultipleChoiceFilter(
+        queryset=Device.objects.all(),
+        to_field_name="name",
+        method="_device_search",
+        label="Device (name or ID)",
+    )
+
     documentation_url = django_filters.CharFilter(
         lookup_expr="contains",
     )
@@ -118,6 +132,7 @@ class HardwareLCMFilterSet(NautobotFilterSet):
     end_of_sw_releases__lte = django_filters.DateFilter(field_name="end_of_sw_releases", lookup_expr="lte")  # pylint: disable=nb-warn-dunder-filter-field  # TODO 3.0: Remove this filter when Nautobot adds it automatically
 
     expired = django_filters.BooleanFilter(method="_expired_search", label="Support Expired")
+    expiring_soon = django_filters.BooleanFilter(method="_expiring_soon_search", label="Support Expiring Soon")
 
     class Meta:
         """Meta attributes for filter."""
@@ -125,6 +140,14 @@ class HardwareLCMFilterSet(NautobotFilterSet):
         model = HardwareLCM
 
         fields = "__all__"
+
+    def _expiring_soon_search(self, queryset, name, value):  # pylint: disable=unused-argument
+        """Perform the filtered search."""
+        today = datetime.datetime.today().date()
+        end_of_support_range = (today, today + datetime.timedelta(days=expiring_soon_days()))
+        if value:
+            return queryset.filter(end_of_support__range=end_of_support_range)
+        return queryset.exclude(end_of_support__range=end_of_support_range)
 
     def _expired_search(self, queryset, name, value):  # pylint: disable=unused-argument
         """Perform the filtered search."""
@@ -138,6 +161,15 @@ class HardwareLCMFilterSet(NautobotFilterSet):
         if not value:
             qs_filter = Q(**{"end_of_support__gte": today}) | Q(**{"end_of_support__isnull": True})
         return queryset.filter(qs_filter)
+
+    def _device_search(self, queryset, name, value):  # pylint: disable=unused-argument
+        """Return notices for the devices' types and for the part IDs of their inventory items."""
+        if not value:
+            return queryset
+        part_ids = InventoryItem.objects.filter(device__in=value).exclude(part_id="").values_list("part_id", flat=True)
+        return queryset.filter(
+            Q(device_type__in=[device.device_type_id for device in value]) | Q(inventory_item__in=part_ids)
+        )
 
 
 class SoftwareLCMFilterSet(NautobotFilterSet):
@@ -298,71 +330,82 @@ class ValidatedSoftwareLCMFilterSet(NautobotFilterSet):
         queryset=SoftwareVersion.objects.all(),
         label="Software",
     )
+    platform = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="software__platform",
+        queryset=Platform.objects.all(),
+        to_field_name="name",
+        label="Platform (name or ID)",
+    )
     devices_id = django_filters.ModelMultipleChoiceFilter(
         field_name="devices",
         queryset=Device.objects.all(),
         label="Devices",
     )
-    devices = django_filters.ModelMultipleChoiceFilter(
-        field_name="devices__name",
+    # `prefers_id=True` where the target's natural key is not globally unique: the filter form
+    # submits PKs, while the natural key still works as a query parameter.
+    devices = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="devices",
         queryset=Device.objects.all(),
         to_field_name="name",
-        label="Devices (name)",
+        prefers_id=True,
+        label="Devices (name or ID)",
     )
     device_types_id = django_filters.ModelMultipleChoiceFilter(
         field_name="device_types",
         queryset=DeviceType.objects.all(),
         label="Device Types",
     )
-    device_types = django_filters.ModelMultipleChoiceFilter(
-        field_name="device_types__model",
+    device_types = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="device_types",
         queryset=DeviceType.objects.all(),
         to_field_name="model",
-        label="Device Types (model)",
+        prefers_id=True,
+        label="Device Types (model or ID)",
     )
     device_tenants_id = django_filters.ModelMultipleChoiceFilter(
         field_name="device_tenants",
         queryset=Tenant.objects.all(),
         label="Tenant",
     )
-    device_tenants = django_filters.ModelMultipleChoiceFilter(
-        field_name="device_tenants__name",
+    device_tenants = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="device_tenants",
         queryset=Tenant.objects.all(),
         to_field_name="name",
-        label="Tenant (name)",
+        label="Tenant (name or ID)",
     )
     device_roles_id = django_filters.ModelMultipleChoiceFilter(
         field_name="device_roles",
         queryset=Role.objects.all(),
         label="Device Roles",
     )
-    device_roles = django_filters.ModelMultipleChoiceFilter(
-        field_name="device_roles__name",
+    device_roles = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="device_roles",
         queryset=Role.objects.all(),
         to_field_name="name",
-        label="Device Roles (name)",
+        label="Device Roles (name or ID)",
     )
     inventory_items_id = django_filters.ModelMultipleChoiceFilter(
         field_name="inventory_items",
         queryset=InventoryItem.objects.all(),
         label="Inventory Items",
     )
-    inventory_items = django_filters.ModelMultipleChoiceFilter(
-        field_name="inventory_items__name",
+    inventory_items = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="inventory_items",
         queryset=InventoryItem.objects.all(),
         to_field_name="name",
-        label="Inventory Items (name)",
+        prefers_id=True,
+        label="Inventory Items (name or ID)",
     )
     object_tags_id = django_filters.ModelMultipleChoiceFilter(
         field_name="object_tags",
         queryset=Tag.objects.all(),
         label="Object Tags",
     )
-    object_tags = django_filters.ModelMultipleChoiceFilter(
-        field_name="object_tags__name",
+    object_tags = NaturalKeyOrPKMultipleChoiceFilter(
+        field_name="object_tags",
         queryset=Tag.objects.all(),
         to_field_name="name",
-        label="Object Tags (name)",
+        label="Object Tags (name or ID)",
     )
     device_name = django_filters.CharFilter(method="device", label="Device Name")
     device_id = django_filters.CharFilter(method="device", label="Device ID")
@@ -798,7 +841,7 @@ class InventoryItemSoftwareValidationResultFilterSet(NautobotFilterSet):
         return queryset
 
 
-class ContractLCMFilterSet(NautobotFilterSet):
+class ContractLCMFilterSet(NautobotFilterSet, StatusModelFilterSetMixin):
     """Filter for ContractLCM."""
 
     q = SearchFilter(
@@ -1021,6 +1064,7 @@ class VulnerabilityLCMFilterSet(NautobotFilterSet, StatusModelFilterSetMixin):  
     cve__published_date__gte = django_filters.DateFilter(field_name="cve__published_date", lookup_expr="gte")  # pylint: disable=nb-warn-dunder-filter-field # TODO 3.0: Remove this filter when Nautobot adds it automatically
     cve__published_date__lte = django_filters.DateFilter(field_name="cve__published_date", lookup_expr="lte")  # pylint: disable=nb-warn-dunder-filter-field # TODO 3.0: Remove this filter when Nautobot adds it automatically
     cve__severity = django_filters.ChoiceFilter(field_name="cve__severity", choices=CVESeverityChoices)  # pylint: disable=nb-warn-dunder-filter-field
+    exclude_status = StatusFilter(field_name="status", exclude=True)
 
     class Meta:
         """Meta attributes for filter."""

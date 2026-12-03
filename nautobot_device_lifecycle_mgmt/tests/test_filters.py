@@ -7,8 +7,17 @@ from unittest import skip
 import time_machine
 from django.contrib.contenttypes.models import ContentType
 from nautobot.apps.testing import FilterTestCases
-from nautobot.dcim.models import Device, DeviceType, Location, LocationType, Manufacturer, Platform, SoftwareVersion
-from nautobot.extras.models import Role, Status
+from nautobot.dcim.models import (
+    Device,
+    DeviceType,
+    InventoryItem,
+    Location,
+    LocationType,
+    Manufacturer,
+    Platform,
+    SoftwareVersion,
+)
+from nautobot.extras.models import Role, Status, Tag
 from nautobot.tenancy.models import Tenant
 
 from nautobot_device_lifecycle_mgmt.choices import ContractTypeChoices, CurrencyChoices, CVESeverityChoices
@@ -216,6 +225,17 @@ class HardwareLCMTestCase(CommonTestDataMixin, FilterTestCases.FilterTestCase):
         params = {"documentation_url": "https://cisco.com/c9300-48"}
         self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
 
+    def test_expiring_soon_search(self):
+        """Test expiring_soon filter splits notices on end_of_support within the next expiring_soon_days days."""
+        today = datetime.today().date()
+        soon = HardwareLCM.objects.create(inventory_item="SOON-PART", end_of_support=today + timedelta(days=30))
+        HardwareLCM.objects.create(inventory_item="LATER-PART", end_of_support=today + timedelta(days=365))
+        HardwareLCM.objects.create(inventory_item="NO-EOS-PART", end_of_sale=today)
+        self.assertQuerysetEqualAndNotEmpty(self.filterset({"expiring_soon": True}, self.queryset).qs, [soon])
+        self.assertQuerysetEqualAndNotEmpty(
+            self.filterset({"expiring_soon": False}, self.queryset).qs, self.queryset.exclude(pk=soon.pk), ordered=False
+        )
+
     def test_expired_search(self):
         """Test returned devices are either end of sale or end of support."""
         test_year = (datetime.today() + timedelta(days=365)).year
@@ -243,6 +263,22 @@ class HardwareLCMTestCase(CommonTestDataMixin, FilterTestCases.FilterTestCase):
             self.queryset.filter(end_of_support__lt=datetime.today().date()),
         )
 
+    def test_device(self):
+        """Test device filter returns notices for the device type and the device's inventory item part IDs."""
+        InventoryItem.objects.create(device=self.device_1, name="Uplink Module", part_id="C9300-NM-8X")
+        part_notice = HardwareLCM.objects.create(inventory_item="C9300-NM-8X", end_of_sale="2025-01-01")
+        HardwareLCM.objects.create(inventory_item="C9300-NM-2Q", end_of_sale="2025-01-01")
+        device_1_notices = [self.notice_1.pk, part_notice.pk]
+        for params, expected in (
+            ({"device": [self.device_1.name]}, device_1_notices),
+            ({"device": [self.device_1.pk]}, device_1_notices),
+            ({"device": [self.device_1.name, self.device_2.pk]}, [*device_1_notices, self.notice_2.pk]),
+        ):
+            with self.subTest(params=params):
+                self.assertQuerysetEqualAndNotEmpty(
+                    self.filterset(params, self.queryset).qs, self.queryset.filter(pk__in=expected), ordered=False
+                )
+
 
 class ContractLCMTestCase(FilterTestCases.FilterTestCase):
     """Tests for ContractLCMFilter."""
@@ -267,6 +303,7 @@ class ContractLCMTestCase(FilterTestCases.FilterTestCase):
         active_status, _ = Status.objects.get_or_create(name="Active")
         active_status.content_types.add(ContentType.objects.get_for_model(Location))
         active_status.content_types.add(ContentType.objects.get_for_model(Device))
+        expired_status = Status.objects.get(name="Expired")
         cls.location1, _ = Location.objects.get_or_create(
             name="Location1", location_type=location_type_location_a, status=active_status
         )
@@ -371,7 +408,7 @@ class ContractLCMTestCase(FilterTestCases.FilterTestCase):
             ContractLCM.objects.get_or_create(
                 provider=cls.providers[3],
                 name="Test Contract 4",
-                status=active_status,
+                status=expired_status,
                 number=4,
                 start="2022-02-01",
                 end="2023-01-31",
@@ -474,10 +511,10 @@ class ContractLCMTestCase(FilterTestCases.FilterTestCase):
             self.queryset.filter(end__lt=datetime.today().date()),
         )
 
-    def test_contrat_status(self):
+    def test_status(self):
         """Test status filter."""
-        params = {"status": "Active"}
-        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 4)
+        params = {"status": ["Active"]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 3)
 
 
 class ProviderLCMTestCase(FilterTestCases.FilterTestCase):
@@ -616,6 +653,28 @@ class ValidatedSoftwareLCMFilterSetTestCase(FilterTestCases.FilterTestCase):
 
         manufacturer, _ = Manufacturer.objects.get_or_create(name="Cisco")
         device_type, _ = DeviceType.objects.get_or_create(manufacturer=manufacturer, model="ASR-1000")
+        cls.device_type = device_type
+        cls.device_role_router = device_role_router
+
+        # Objects for the devices / inventory_items / object_tags filters. Names deliberately avoid
+        # digits, so they cannot match the date values used by the `q` filter tests.
+        active_status.content_types.add(ContentType.objects.get_for_model(Device))
+        active_status.content_types.add(ContentType.objects.get_for_model(Location))
+        location_type, _ = LocationType.objects.get_or_create(name="Site")
+        location_type.content_types.add(ContentType.objects.get_for_model(Device))
+        location, _ = Location.objects.get_or_create(
+            name="Filter Test Site", location_type=location_type, defaults={"status": active_status}
+        )
+        cls.device = Device.objects.create(
+            name="filter-test-device",
+            device_type=device_type,
+            role=device_role_router,
+            location=location,
+            status=active_status,
+        )
+        cls.inventory_item = InventoryItem.objects.create(device=cls.device, name="filter-test-item")
+        cls.object_tag = Tag.objects.create(name="filter-test-tag")
+        cls.object_tag.content_types.add(ContentType.objects.get_for_model(ValidatedSoftwareLCM))
 
         validated_software = ValidatedSoftwareLCM(
             software=cls.softwares[0],
@@ -625,6 +684,9 @@ class ValidatedSoftwareLCMFilterSetTestCase(FilterTestCases.FilterTestCase):
         )
         validated_software.save()
         validated_software.device_types.set([device_type.pk])
+        validated_software.devices.set([cls.device])
+        validated_software.inventory_items.set([cls.inventory_item])
+        validated_software.object_tags.set([cls.object_tag])
 
         validated_software = ValidatedSoftwareLCM(
             software=cls.softwares[1],
@@ -666,9 +728,59 @@ class ValidatedSoftwareLCMFilterSetTestCase(FilterTestCases.FilterTestCase):
         params = {"device_tenants": ["Tenant A"]}
         self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
 
+    # The filters below are NaturalKeyOrPKMultipleChoiceFilter, so each must accept both a primary
+    # key and a natural key. The PK path is what the filter form submits from the UI.
+    def test_devices(self):
+        """Test devices filter by PK and by name."""
+        for value in (self.device.pk, self.device.name):
+            with self.subTest(value=value):
+                params = {"devices": [value]}
+                self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_inventory_items(self):
+        """Test inventory_items filter by PK and by name."""
+        for value in (self.inventory_item.pk, self.inventory_item.name):
+            with self.subTest(value=value):
+                params = {"inventory_items": [value]}
+                self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_object_tags(self):
+        """Test object_tags filter by PK and by name."""
+        for value in (self.object_tag.pk, self.object_tag.name):
+            with self.subTest(value=value):
+                params = {"object_tags": [value]}
+                self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_device_types(self):
+        """Test device_types filter by PK and by model."""
+        for value in (self.device_type.pk, self.device_type.model):
+            with self.subTest(value=value):
+                params = {"device_types": [value]}
+                self.assertEqual(self.filterset(params, self.queryset).qs.count(), 2)
+
+    def test_device_roles_pk(self):
+        """Test device_roles filter by PK."""
+        params = {"device_roles": [self.device_role_router.pk]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_device_tenants_pk(self):
+        """Test device_tenants filter by PK."""
+        params = {"device_tenants": [Tenant.objects.get(name="Tenant A").pk]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
     def test_software(self):
         """Test software filter."""
         params = {"software": [self.softwares[0].pk]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_platform(self):
+        """Test platform filter."""
+        params = {"platform": [self.softwares[1].platform.name]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 2)
+
+    def test_platform_pk(self):
+        """Test platform filter by PK."""
+        params = {"platform": [self.softwares[0].platform.pk]}
         self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
 
     def test_preferred(self):
@@ -1020,6 +1132,7 @@ class CVELCMTestCase(FilterTestCases.FilterTestCase):
             last_modified_date="2021-03-24",
             link="https://www.cvedetails.com/cve/CVE-2021-1391/",
             cvss=3.0,
+            cvss_vector="AV:N/AC:L/Au:N/C:P/I:P/A:P",
             cvss_v2=3.0,
             cvss_v3=3.0,
         )
@@ -1030,6 +1143,7 @@ class CVELCMTestCase(FilterTestCases.FilterTestCase):
             link="https://www.cvedetails.com/cve/CVE-2021-44228/",
             status=not_fixed,
             cvss=5.0,
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
             cvss_v2=5.0,
             cvss_v3=5.0,
         )
@@ -1041,6 +1155,7 @@ class CVELCMTestCase(FilterTestCases.FilterTestCase):
             severity=CVESeverityChoices.CRITICAL,
             status=fixed,
             cvss=7,
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
             cvss_v2=7,
             cvss_v3=7,
         )
@@ -1073,6 +1188,13 @@ class CVELCMTestCase(FilterTestCases.FilterTestCase):
     def test_severity(self):
         """Test severity filter."""
         params = {"severity": [CVESeverityChoices.CRITICAL]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_cvss_vector(self):
+        """Test cvss_vector filter."""
+        params = {"cvss_vector": ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"]}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 2)
+        params = {"cvss_vector__ic": ["au:n"]}
         self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
 
     def test_published_date_before(self):
@@ -1278,6 +1400,11 @@ class VulnerabilityLCMTestCase(FilterTestCases.FilterTestCase):
     def test_q_software_version(self):
         """Test q filter to find single record based on Software version."""
         params = {"q": "4.22.9M"}
+        self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
+
+    def test_exclude_status(self):
+        """Test exclude_status filter."""
+        params = {"exclude_status": ["Fix Me"]}
         self.assertEqual(self.filterset(params, self.queryset).qs.count(), 1)
 
     def test_cve__published_date_before(self):
