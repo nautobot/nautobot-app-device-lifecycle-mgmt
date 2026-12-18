@@ -7,6 +7,7 @@ from unittest import skip
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
+from django.utils.html import escape
 from nautobot.apps.testing import TestCase, ViewTestCases
 from nautobot.dcim.models import DeviceType, Manufacturer
 from nautobot.extras.models import Relationship, RelationshipAssociation, Status, Tag
@@ -593,10 +594,22 @@ class DeviceContractPanelTest(TestCase):
         positions = [content.index(name) for name in ("Panel Later", "Panel Alpha", "Panel Zulu")]
         self.assertEqual(positions, sorted(positions))
 
+    def test_panel_lists_more_than_five_contracts(self):
+        names = [f"Panel Extra {index}" for index in range(6)]
+        for name in names:
+            contract = ContractLCM(provider=self.provider, name=name, contract_type=ContractTypeChoices.HARDWARE)
+            contract.validated_save()
+            contract.devices.add(self.device)
+        response = self.client.get(self.device.get_absolute_url())
+        for name in names:
+            with self.subTest(name=name):
+                self.assertContains(response, name)
+
     def test_add_contract_button_requires_add_permission(self):
-        self.assertNotContains(self.client.get(self.device.get_absolute_url()), self.add_contract_url)
+        add_contract_href = escape(self.add_contract_url)
+        self.assertNotContains(self.client.get(self.device.get_absolute_url()), add_contract_href)
         self.add_permissions("nautobot_device_lifecycle_mgmt.add_contractlcm")
-        self.assertContains(self.client.get(self.device.get_absolute_url()), self.add_contract_url)
+        self.assertContains(self.client.get(self.device.get_absolute_url()), add_contract_href)
 
     def test_add_contract_button_preselects_device(self):
         self.add_permissions("nautobot_device_lifecycle_mgmt.add_contractlcm")

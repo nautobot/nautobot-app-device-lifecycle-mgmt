@@ -6,9 +6,9 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Q
 from django.urls import reverse
-from nautobot.apps.ui import TemplateExtension
+from nautobot.apps.ui import ObjectsTablePanel, SectionChoices, TemplateExtension
 
-from nautobot_device_lifecycle_mgmt.models import ContractLCM, HardwareLCM, ValidatedSoftwareLCM
+from nautobot_device_lifecycle_mgmt.models import HardwareLCM, ValidatedSoftwareLCM
 from nautobot_device_lifecycle_mgmt.software import DeviceSoftware, InventoryItemSoftware
 from nautobot_device_lifecycle_mgmt.tables import ContractLCMTable, ValidatedSoftwareLCMTable
 
@@ -174,36 +174,23 @@ class DeviceContractLCM(
 
     model = "dcim.device"
 
-    def __init__(self, context):
-        """Init setting up the ContractLCM object."""
-        super().__init__(context)
-        self.device_contracts = (
-            ContractLCM.objects.get_for_object(self.context["object"])
-            .restrict(self.context["request"].user, "view")
-            .order_by("-end")
-            .order_by("name")[:5]
-        )
-        self.device_contracts_table = ContractLCMTable(
-            list(self.device_contracts),
-            orderable=False,
-            exclude=(
-                "actions",
-                "cost",
-                "devices",
-                "cr_contractlcm_to_inventoryitem_src",
-            ),
-        )
-        self.device_contracts_table.columns.show("number")
-
-    def right_page(self):
-        """Display table on right side of page."""
-        extra_context = {
-            "contracts_table": self.device_contracts_table,
-        }
-        return self.render(
-            "nautobot_device_lifecycle_mgmt/inc/contract_info.html",
-            extra_context=extra_context,
-        )
+    object_detail_panels = (
+        ObjectsTablePanel(
+            weight=100,
+            section=SectionChoices.RIGHT_HALF,
+            table_class=ContractLCMTable,
+            table_filter="devices",
+            related_field_name="devices",
+            distinct=True,
+            select_related_fields=["provider", "status"],
+            order_by_fields=["-end", "name"],
+            include_columns=["number"],
+            exclude_columns=["pk", "actions", "cost", "devices", "cr_contractlcm_to_inventoryitem_src"],
+            table_title="Contracts",
+            show_table_config_button=False,
+            required_permissions=["nautobot_device_lifecycle_mgmt.view_contractlcm"],
+        ),
+    )
 
 
 class SoftwareVersionRelatedCVELCMTab(TemplateExtension):  # pylint: disable=abstract-method
