@@ -181,7 +181,6 @@ class DeviceContractLCM(
             table_class=ContractLCMTable,
             table_filter="devices",
             related_field_name="devices",
-            distinct=True,
             select_related_fields=["provider", "status"],
             order_by_fields=["-end", "name"],
             include_columns=["number"],
