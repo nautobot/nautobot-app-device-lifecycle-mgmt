@@ -188,6 +188,7 @@ class DeviceContractLCM(
             table_title="Contracts",
             show_table_config_button=False,
             required_permissions=["nautobot_device_lifecycle_mgmt.view_contractlcm"],
+            max_display_count=5,
         ),
     )
 
