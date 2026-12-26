@@ -47,6 +47,12 @@ name = "CVE Tracking"  # pylint: disable=invalid-name
 DEFAULT_RETRY_MAX_ATTEMPTS = 3
 DEFAULT_RETRY_BACKOFF = 2
 
+# Statuses that mean NIST, or the CDN in front of it (520, 522 and 524), failed for the moment.
+RETRY_STATUS_CODES = (502, 503, 504, 520, 522, 524)
+
+# After this many Software Versions in a row fail, NIST is treated as down and the job stops searching.
+MAX_CONSECUTIVE_FAILURES = 3
+
 # RequestException subclasses that signal a malformed request or config error rather than a
 # transient transport failure. Retrying these only burns backoff delays before failing the same way,
 # so query_api fails fast on them instead of rebuilding the session.
@@ -162,7 +168,7 @@ class NistCveSyncSoftware(Job):
         retries = Retry(
             total=self.integration.extra_config.get("retries", {}).get("max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),
             backoff_factor=self.integration.extra_config.get("retries", {}).get("backoff", DEFAULT_RETRY_BACKOFF),
-            status_forcelist=[502, 503, 504],
+            status_forcelist=RETRY_STATUS_CODES,
             allowed_methods=["GET"],
         )
         session = Session()
@@ -199,6 +205,9 @@ class NistCveSyncSoftware(Job):
         cve_counter = 0
         # CVEs created or updated during this run, so a forced update runs once per CVE.
         synced_cves = set()
+        failed_versions = []
+        consecutive_failures = 0
+        unchecked_count = 0
 
         self.nist_session = self.nist_session_init()
 
@@ -207,7 +216,7 @@ class NistCveSyncSoftware(Job):
         # .count() would issue a separate COUNT(*) and leave the loop to re-query.
         software_count = len(software_qs)
 
-        for software in software_qs:
+        for position, software in enumerate(software_qs, start=1):
             platform = software.platform.network_driver.lower()
             version = software.version.replace(" ", "")
 
@@ -254,7 +263,26 @@ class NistCveSyncSoftware(Job):
                 extra={"object": software.platform, "grouping": "CVE Information"},
             )
 
-            software_cve_info = self.get_cve_info(cpe_software_search_urls, software)
+            try:
+                software_cve_info = self.get_cve_info(cpe_software_search_urls, software)
+            except NON_TRANSIENT_REQUEST_ERRORS:
+                # A configuration error fails every Software Version the same way.
+                raise
+            except (RequestException, json.JSONDecodeError) as err:
+                failed_versions.append(f"{software.platform.name} {software.version}")
+                consecutive_failures += 1
+                self.logger.error(
+                    "Unable to get CVE information for Software Version %s. ERROR: %s",
+                    software.version,
+                    err,
+                    extra={"object": software, "grouping": "CVE Information"},
+                )
+                if consecutive_failures == MAX_CONSECUTIVE_FAILURES:
+                    unchecked_count = software_count - position
+                    break
+                sleep(self.integration.extra_config.get("api_call_delay", 6))
+                continue
+            consecutive_failures = 0
             all_software_cve_info = {**software_cve_info["new"], **software_cve_info["existing"]}
 
             cve_counter += len(software_cve_info["new"])
@@ -270,10 +298,21 @@ class NistCveSyncSoftware(Job):
 
         self.logger.info(
             "Performed discovery on %s software version(s). Created %s CVE.",
-            software_count,
+            software_count - len(failed_versions) - unchecked_count,
             cve_counter,
             extra={"grouping": "CVE Creation"},
         )
+
+        if failed_versions:
+            message = (
+                f"NIST requests failed for {len(failed_versions)} software version(s): {', '.join(failed_versions)}."
+            )
+            if unchecked_count:
+                message += (
+                    f" Stopped after {MAX_CONSECUTIVE_FAILURES} failures in a row;"
+                    f" {unchecked_count} more software version(s) were not checked."
+                )
+            self.fail(message)
 
     def associate_and_update_cves(
         self, cpe_cves: dict, software: SoftwareVersion, force_cve_updates: bool, synced_cves: set
@@ -453,7 +492,7 @@ class NistCveSyncSoftware(Job):
                 self.logger.error("Invalid JSON response from NIST Service: %s", err)
                 raise
             except RetryError as err:
-                # The session layer already retried the 502/503/504 responses. Retrying here would repeat
+                # The session layer already retried the RETRY_STATUS_CODES responses. Retrying here would repeat
                 # that whole cycle against the rate-limited NIST API.
                 self.logger.error(
                     "The NIST Service kept returning an error status after %s session retries. "

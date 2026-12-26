@@ -1,0 +1,3 @@
+Fixed the NIST - Software CVE Search job stopping at the first failed NIST request. The job now continues with the remaining Software Versions and fails at the end with the list of versions it could not check. It stops early after three failed Software Versions in a row.
+
+Fixed the NIST - Software CVE Search job not retrying 520, 522 and 524 responses.
