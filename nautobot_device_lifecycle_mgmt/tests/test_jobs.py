@@ -335,6 +335,69 @@ class NistCveSyncSoftwareRunSoftwareSelectionTestCase(unittest.TestCase):
         job.nist_session.close.assert_called_once()
 
 
+class NistCveSyncSoftwareFailedRequestsTestCase(unittest.TestCase):
+    """Test how NistCveSyncSoftware.run handles Software Versions whose NIST requests fail."""
+
+    def _run_job(self, results):
+        """Run the job with one Software Version per result and return the job.
+
+        Args:
+            results (list): For each Software Version, the exception its NIST request raises, or None if it succeeds.
+        """
+        job = NistCveSyncSoftware.__new__(NistCveSyncSoftware)
+        job.logger = mock.MagicMock()
+        job.fail = mock.MagicMock()
+        job.nist_session_init = mock.MagicMock()
+        job.create_dlc_cves = mock.MagicMock()
+        job.get_software_versions = mock.MagicMock(
+            return_value=[
+                mock.MagicMock(**{"platform.name": "IOS", "platform.network_driver": "cisco_ios", "version": f"15.{n}"})
+                for n in range(len(results))
+            ]
+        )
+        job.get_cve_info = mock.MagicMock(side_effect=[result or {"new": {}, "existing": {}} for result in results])
+        integration = mock.MagicMock(remote_url="https://nvd.example.com", extra_config={"api_call_delay": 0})
+
+        module = "nautobot_device_lifecycle_mgmt.jobs.cve_tracking"
+        with (
+            mock.patch(f"{module}.get_nist_urls", return_value=["https://nvd.example.com/?cpeName=test"]),
+            mock.patch(f"{module}.get_app_settings_or_config"),
+            mock.patch(f"{module}.sleep"),
+        ):
+            job.run(nist_integration=integration)
+        return job
+
+    def test_failed_version_does_not_stop_the_others(self):
+        """The job checks the remaining versions, then fails with the ones it could not check."""
+        job = self._run_job([None, HTTPError("524"), None, RetryError("too many 524 error responses"), None])
+
+        self.assertEqual(job.get_cve_info.call_count, 5)
+        self.assertEqual(job.create_dlc_cves.call_count, 3)
+        job.fail.assert_called_once_with("NIST requests failed for 2 software version(s): IOS 15.1, IOS 15.3.")
+        self.assertEqual(job.logger.info.call_args.args[1], 3)
+        job.nist_session.close.assert_called_once()
+
+    def test_job_stops_after_consecutive_failures(self):
+        """Three failed versions in a row stop the job. A success in between starts the count again."""
+        failure = HTTPError("503")
+        job = self._run_job([failure, failure, None, failure, failure, failure, None, None])
+
+        self.assertEqual(job.get_cve_info.call_count, 6)
+        message = job.fail.call_args.args[0]
+        self.assertIn("failed for 5 software version(s)", message)
+        self.assertIn("2 more software version(s) were not checked", message)
+        job.nist_session.close.assert_called_once()
+
+    def test_configuration_error_stops_the_job(self):
+        """A malformed URL fails every version the same way, so it is raised at once."""
+        with self.assertRaises(MissingSchema):
+            self._run_job([MissingSchema("no schema"), None])
+
+    def test_job_succeeds_without_failures(self):
+        """The job is not marked as failed when every request succeeds."""
+        self._run_job([None, None]).fail.assert_not_called()
+
+
 class NistCveSyncSoftwareQueryApiTestCase(unittest.TestCase):
     """Test NistCveSyncSoftware.query_api retry/session-rebuild behavior."""
 
@@ -436,6 +499,18 @@ class NistCveSyncSoftwareQueryApiTestCase(unittest.TestCase):
         retries = session.get_adapter("https://example.com/").max_retries
         self.assertEqual(retries.total, 3)
         self.assertEqual(retries.backoff_factor, 2)
+
+    def test_nist_session_init_retries_cdn_timeouts(self):
+        """The session layer retries gateway errors, including the ones from the CDN in front of NIST."""
+        job = self._build_job()
+        job.integration.extra_config = {}
+        job.nist_api_key = "test-key"
+
+        retries = job.nist_session_init().get_adapter("https://example.com/").max_retries
+
+        for status in (502, 503, 504, 520, 522, 524):
+            self.assertTrue(retries.is_retry("GET", status), status)
+        self.assertFalse(retries.is_retry("GET", 404))
 
     def test_query_api_rebuilds_session_on_timeout(self):
         """A Timeout also triggers session rebuild and retry."""
